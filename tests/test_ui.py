@@ -512,7 +512,9 @@ def outline(e: Env) -> None:
     e.check(f"a late echo of the sync does not move the editor ({moved}px)", moved <= 1)
     moved = e.ajs(drag % ("p.style.flex='0 0 70%';p.dispatchEvent(new Event('scroll'))", "p.style.flex=''"))["v"]
     e.check(f"a resize of the preview does not move the editor ({moved}px)", moved <= 1)
-    e.js("document.getElementById('preview-scroll').scrollTop=0")
+    moved = e.ajs(drag % ("p.scrollTop+=60", ""))["v"]
+    e.check(f"nor does a correction made by the browser ({moved}px)", moved <= 1)
+    e.js("(p=>{p.dispatchEvent(new WheelEvent('wheel'));p.scrollTop=0})(document.getElementById('preview-scroll'))")
     e.check("scrolling the preview still leads the editor", e.until("document.getElementById('md-textarea').scrollTop<2"))
     e.ajs("await MorbeusApp.updateSettings({splitRatio:50})")
     e.ajs("await MorbeusApp.updateSettings({editorLayout:'editor'})")

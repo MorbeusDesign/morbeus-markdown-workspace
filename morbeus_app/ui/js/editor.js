@@ -928,8 +928,20 @@ window.MorbeusEditor = (function () {
     sizeWatcher.observe(previewScroll);
     sizeWatcher.observe(container.querySelector('#editorial-doc'));
 
+    // The browser also corrects the position later on, at any time: the preview leads only while the
+    // user is acting on it (wheel, touch, keyboard, scrollbar), never because of a scroll event alone.
+    let lastInput = -Infinity;
+    let pressed = false;
+    const noteInput = () => { lastInput = performance.now(); };
+    ['wheel', 'touchmove', 'pointermove', 'keydown'].forEach((type) => previewScroll.addEventListener(type, noteInput, { passive: true }));
+    previewScroll.addEventListener('pointerdown', () => { pressed = true; noteInput(); });
+    previewScroll.addEventListener('lostpointercapture', () => { pressed = false; });
+    ['pointerup', 'pointercancel'].forEach((type) => container.addEventListener(type, () => { pressed = false; }));
+
     previewScroll.addEventListener('scroll', () => {
       if (previewSize() !== knownSize || isSyncEcho(previewScroll)) return;
+      if (!pressed && performance.now() - lastInput > 1000) return;
+      noteInput(); // momentum keeps scrolling after the last wheel event
       if (!app.state.settings.scrollSyncEnabled || (syncDriver && syncDriver !== 'preview')) return;
       holdSync('preview', 90);
       syncPreviewToEditor(previewScroll, textarea);
