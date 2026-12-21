@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-font="inter">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Morbeus Markdown Workspace</title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./assets/vendor/katex.min.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+  <div id="shell" class="shell">
+    <!-- Refined Single-Row Topbar -->
+    <header class="topbar">
+      <div class="topbar-group">
+        <button type="button" id="btn-toggle-sidebar" class="icon-btn" title="Mostra/nascondi barra laterale (Ctrl+\)" aria-label="Sidebar"></button>
+        <button type="button" id="btn-brand-home" class="brand-btn" title="Impostazioni brand e logo">
+          <img id="topbar-logo" class="brand-logo" src="./assets/brand/logo.svg" alt="Logo" />
+          <span id="topbar-brand-name">Morbeus Markdown Workspace</span>
+        </button>
+      </div>
+
+      <nav class="segmented" aria-label="Sezioni principali" id="main-nav">
+        <button type="button" class="seg-btn" data-view="editor">Editor</button>
+        <button type="button" class="seg-btn" data-view="library">Libreria</button>
+        <button type="button" class="seg-btn" data-view="converter">TXT → MD</button>
+        <button type="button" class="seg-btn" data-view="todo">To-do</button>
+        <button type="button" class="seg-btn" data-view="export">Export</button>
+        <button type="button" class="seg-btn" data-view="history">History</button>
+      </nav>
+
+      <div class="topbar-group">
+        <div id="layout-switcher" class="segmented" role="group" aria-label="Modalità vista">
+          <button type="button" class="seg-btn" data-layout="editor">Sorgente</button>
+          <button type="button" class="seg-btn" data-layout="split">Split</button>
+          <button type="button" class="seg-btn" data-layout="preview">Anteprima</button>
+          <button type="button" class="seg-btn" data-layout="focus">Focus</button>
+        </div>
+
+        <button type="button" id="btn-palette" class="icon-btn" title="Command Palette (Ctrl+K)" aria-label="Command Palette"></button>
+        <div class="dropdown-wrap">
+          <button type="button" id="btn-lang" class="icon-btn bordered lang-btn" title="Language / Sprache / Lingua" aria-label="Language"></button>
+          <div id="lang-menu" class="dropdown-menu hidden" style="width:168px;">
+            <button type="button" class="dropdown-item" data-lang-pick="en"></button>
+            <button type="button" class="dropdown-item" data-lang-pick="de"></button>
+            <button type="button" class="dropdown-item" data-lang-pick="it"></button>
+          </div>
+        </div>
+        <button type="button" id="btn-theme" class="icon-btn" title="Toggle Light / Dark theme" aria-label="Theme"></button>
+        <button type="button" id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings"></button>
+      </div>
+    </header>
+
+    <!-- Body Grid -->
+    <div id="body-grid" class="body-grid">
+      <aside class="sidebar" aria-label="Esplora Cartelle">
+        <div class="sidebar-block">
+          <div class="sidebar-label">
+            <span>Documenti</span>
+            <button type="button" id="btn-refresh" class="icon-btn" style="height:26px;min-width:26px;padding:0;" title="Aggiorna"></button>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="btn-new-file" class="btn-primary sm" style="flex:1;"></button>
+            <button type="button" id="btn-new-folder" class="icon-btn bordered" title="Nuova cartella" aria-label="Nuova cartella"></button>
+            <button type="button" id="btn-import-files" class="icon-btn bordered" title="Importa .md / .txt" aria-label="Importa file"></button>
+          </div>
+          <form id="sidebar-inline-form" class="hidden" style="margin-top:12px;display:grid;gap:8px;">
+            <input id="sidebar-inline-input" class="input" type="text" placeholder="nome-documento.md" />
+            <div style="display:flex;gap:8px;">
+              <button type="submit" class="btn-primary sm" style="flex:1;">Crea</button>
+              <button type="button" id="sidebar-inline-cancel" class="btn-outline sm">Annulla</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="sidebar-block grow" id="sidebar-workspaces"></div>
+        <div class="sidebar-block hidden" id="sidebar-shortcuts" style="max-height:28%;overflow-y:auto;"></div>
+      </aside>
+
+      <main id="main-stage" class="main-stage"></main>
+    </div>
+
+    <!-- Quiet Statusbar -->
+    <footer class="statusbar" id="statusbar">
+      <div class="topbar-group">
+        <span class="chip ok"><span class="chip-dot"></span>Offline</span>
+        <span id="status-watch" class="chip"><span class="chip-dot"></span>Locale</span>
+        <span id="status-save" class="chip hidden"><span class="chip-dot"></span>Salvato</span>
+      </div>
+      <div id="status-path-wrap" class="topbar-group hidden" style="flex:1;justify-content:center;overflow:hidden;">
+        <div class="cli-box" id="status-path-box">
+          <span class="cli-box-text" id="status-path-text"></span>
+          <button type="button" id="btn-copy-path" class="icon-btn" style="height:24px;min-width:24px;padding:0;" title="Copia percorso"></button>
+        </div>
+      </div>
+      <div class="topbar-group" id="status-metrics">Pronto</div>
+    </footer>
+  </div>
+
+  <!-- Overlays & Modals -->
+  <dialog id="palette-dialog" class="modal" style="margin-top:9vh;" aria-label="Command Palette">
+    <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;background:var(--bg-subtle);border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);">
+      <span style="color:var(--accent);font-weight:700;">&gt;</span>
+      <input id="palette-input" type="text" placeholder="cerca comando, file .md, sezione o tema…" style="flex:1;border:none;background:transparent;outline:none;font-family:var(--font-mono);font-size:14.5px;color:var(--text-primary);" />
+      <span class="chip">ESC</span>
+    </div>
+    <ul id="palette-list" style="list-style:none;margin:0;padding:10px;max-height:54vh;overflow-y:auto;"></ul>
+  </dialog>
+
+  <dialog id="settings-dialog" class="modal" aria-labelledby="settings-title">
+    <div class="modal-head">
+      <h1 id="settings-title">Impostazioni e Aspetto</h1>
+      <button type="button" class="icon-btn" data-close-dialog="settings-dialog" aria-label="Chiudi">×</button>
+    </div>
+    <div class="modal-body" id="settings-body"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn-primary sm" data-close-dialog="settings-dialog">Fatto</button>
+    </div>
+  </dialog>
+
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <script src="./assets/vendor/katex.min.js" defer></script>
+  <script src="./assets/vendor/auto-render.min.js" defer></script>
+  <script src="./assets/vendor/mermaid.min.js" defer></script>
+  <script src="./js/i18n.js" defer></script>
+  <script src="./js/icons.js" defer></script>
+  <script src="./js/api.js" defer></script>
+  <script src="./js/editor.js" defer></script>
+  <script src="./js/views.js" defer></script>
+  <script src="./js/app.js" defer></script>
+</body>
+</html>
