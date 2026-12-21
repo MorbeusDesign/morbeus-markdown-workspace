@@ -37,6 +37,8 @@ class Env:
         (self.tmp / "profile").mkdir()
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu --log-level=3"
+        if sys.argv[-1].endswith("_reduced_motion"):  # as with Windows animations turned off
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] += " --force-prefers-reduced-motion"
 
         from PySide6.QtWidgets import QApplication
 
@@ -527,8 +529,9 @@ def outline(e: Env) -> None:
     e.check("scrolling the preview still leads the editor", e.until("document.getElementById('md-textarea').scrollTop<2"))
     e.ajs("await MorbeusApp.updateSettings({splitRatio:50})")
     e.ajs("await MorbeusApp.updateSettings({editorLayout:'editor'})")
-    e.wait(0.5)
-    line = e.js(top)
+    settled()
+    e.js("document.getElementById('md-textarea').scrollTop=2000")
+    line = settled()[0]
     for state in ("opening", "closing"):
         e.click("#btn-outline")
         e.wait(0.5)
@@ -559,6 +562,11 @@ def outline(e: Env) -> None:
     e.js("document.getElementById('md-textarea').scrollTop=1e6")
     e.wait(0.3)
     e.check("and both reach the end", e.js("(p=>p.scrollHeight-p.clientHeight-p.scrollTop<3)(document.getElementById('preview-scroll'))"))
+
+
+@group
+def outline_reduced_motion(e: Env) -> None:
+    outline(e)
 
 
 @group
