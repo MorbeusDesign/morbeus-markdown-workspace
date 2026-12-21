@@ -296,12 +296,20 @@ window.MorbeusEditor = (function () {
     return points[points.length - 1][to];
   }
 
+  /** Scroll set by the sync itself: its scroll event, however late, must not start a sync back. */
+  function setSyncedScroll(el, top) {
+    el.scrollTop = top;
+    el.syncedTop = el.scrollTop;
+  }
+
+  const isSyncEcho = (el) => Math.abs(el.scrollTop - el.syncedTop) <= 1;
+
   function syncEditorToPreview(textarea, previewEl) {
     const maxE = textarea.scrollHeight - textarea.clientHeight;
     const maxP = previewEl.scrollHeight - previewEl.clientHeight;
     if (maxE <= 1 || maxP <= 1) return;
     const line = lineAt(lineTops(textarea), (textarea.scrollTop / maxE) * textarea.scrollHeight);
-    previewEl.scrollTop = (interpolate(syncPoints(textarea, previewEl), 'line', 'top', line) / previewEl.scrollHeight) * maxP;
+    setSyncedScroll(previewEl, (interpolate(syncPoints(textarea, previewEl), 'line', 'top', line) / previewEl.scrollHeight) * maxP);
   }
 
   function syncPreviewToEditor(previewEl, textarea) {
@@ -309,9 +317,9 @@ window.MorbeusEditor = (function () {
     const maxP = previewEl.scrollHeight - previewEl.clientHeight;
     if (maxE <= 1 || maxP <= 1) return;
     const ratio = previewEl.scrollTop / maxP;
-    if (ratio <= 0 || ratio >= 0.999) { textarea.scrollTop = ratio <= 0 ? 0 : maxE; return; }
+    if (ratio <= 0 || ratio >= 0.999) { setSyncedScroll(textarea, ratio <= 0 ? 0 : maxE); return; }
     const line = interpolate(syncPoints(textarea, previewEl), 'top', 'line', ratio * previewEl.scrollHeight);
-    textarea.scrollTop = (topOfLine(lineTops(textarea), line) / textarea.scrollHeight) * maxE;
+    setSyncedScroll(textarea, (topOfLine(lineTops(textarea), line) / textarea.scrollHeight) * maxE);
   }
 
   function wrapSelection(textarea, prefix, suffix, placeholder, onInput) {
@@ -907,12 +915,21 @@ window.MorbeusEditor = (function () {
 
     textarea.addEventListener('scroll', () => {
       gutter.scrollTop = textarea.scrollTop;
-      if (!app.state.settings.scrollSyncEnabled || (syncDriver && syncDriver !== 'editor')) return;
+      if (!app.state.settings.scrollSyncEnabled || isSyncEcho(textarea) || (syncDriver && syncDriver !== 'editor')) return;
       holdSync('editor', 90);
       syncEditorToPreview(textarea, previewScroll);
     });
 
+    // When the preview changes size the browser moves its scroll position by itself, before any
+    // ResizeObserver runs. Only a scroll at an unchanged size comes from the user and may lead.
+    const previewSize = () => `${previewScroll.clientWidth}x${previewScroll.clientHeight}x${previewScroll.scrollHeight}`;
+    let knownSize = previewSize();
+    const sizeWatcher = new ResizeObserver(() => { knownSize = previewSize(); });
+    sizeWatcher.observe(previewScroll);
+    sizeWatcher.observe(container.querySelector('#editorial-doc'));
+
     previewScroll.addEventListener('scroll', () => {
+      if (previewSize() !== knownSize || isSyncEcho(previewScroll)) return;
       if (!app.state.settings.scrollSyncEnabled || (syncDriver && syncDriver !== 'preview')) return;
       holdSync('preview', 90);
       syncPreviewToEditor(previewScroll, textarea);

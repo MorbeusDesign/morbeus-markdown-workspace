@@ -505,6 +505,15 @@ def outline(e: Env) -> None:
         e.wait(0.3)
         after = settled()
         e.check(f"split: {state} it does not rewrap or move the text (line, width: {before} -> {after})", after == before)
+    # Scroll events that do not come from the user must not drag the editor (they arrive late on slow machines).
+    drag = """const t=document.getElementById('md-textarea'),p=document.getElementById('preview-scroll'),wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+      let worst=0;for(const y of [700,1500,2000,2700,3300]){t.scrollTop=y;await wait(250);const from=t.scrollTop;%s;await wait(120);worst=Math.max(worst,Math.abs(t.scrollTop-from));%s;await wait(250)}return worst"""
+    moved = e.ajs(drag % ("p.dispatchEvent(new Event('scroll'))", ""))["v"]
+    e.check(f"a late echo of the sync does not move the editor ({moved}px)", moved <= 1)
+    moved = e.ajs(drag % ("p.style.flex='0 0 70%';p.dispatchEvent(new Event('scroll'))", "p.style.flex=''"))["v"]
+    e.check(f"a resize of the preview does not move the editor ({moved}px)", moved <= 1)
+    e.js("document.getElementById('preview-scroll').scrollTop=0")
+    e.check("scrolling the preview still leads the editor", e.until("document.getElementById('md-textarea').scrollTop<2"))
     e.ajs("await MorbeusApp.updateSettings({splitRatio:50})")
     e.ajs("await MorbeusApp.updateSettings({editorLayout:'editor'})")
     e.wait(0.5)
