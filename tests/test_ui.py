@@ -485,13 +485,27 @@ def outline(e: Env) -> None:
     top = """(()=>{const g=document.getElementById('line-gutter'),y=g.getBoundingClientRect().top+36;
       return [...g.children].findIndex(c=>c.getBoundingClientRect().bottom>y+2)+1})()"""
     width = "document.getElementById('md-textarea').clientWidth"
+
+    def settled() -> tuple[Any, Any]:
+        """Position once it stops changing: slow machines need longer than a fixed wait."""
+        seen: list[tuple[Any, Any]] = []
+        for _ in range(40):
+            seen.append((e.js(top), e.js(width)))
+            if len(seen) > 5 and len(set(seen[-6:])) == 1:
+                break
+            e.wait(0.1)
+        return seen[-1]
+
+    e.ajs("await document.fonts.ready; await MorbeusApp.updateSettings({splitRatio:40})")
+    settled()
     e.js("document.getElementById('md-textarea').scrollTop=2000")
-    e.wait(0.4)
-    line, before = e.js(top), e.js(width)
+    before = settled()
     for state in ("opening", "closing"):
         e.click("#btn-outline")
-        e.wait(0.5)
-        e.check(f"split: {state} it does not rewrap or move the text", e.js(width) == before and e.js(top) == line)
+        e.wait(0.3)
+        after = settled()
+        e.check(f"split: {state} it does not rewrap or move the text (line, width: {before} -> {after})", after == before)
+    e.ajs("await MorbeusApp.updateSettings({splitRatio:50})")
     e.ajs("await MorbeusApp.updateSettings({editorLayout:'editor'})")
     e.wait(0.5)
     line = e.js(top)
