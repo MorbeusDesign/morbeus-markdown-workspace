@@ -65,7 +65,7 @@
 
     activeDoc() {
       if (!state.activePath) return null;
-      return state.openTabs.find((t) => t.path.toLowerCase() === state.activePath.toLowerCase()) || null;
+      return state.openTabs.find((tab) => tab.path.toLowerCase() === state.activePath.toLowerCase()) || null;
     },
 
     toast(text) {
@@ -75,6 +75,95 @@
       el.innerHTML = `<span class="chip-dot" style="background:var(--accent);"></span><span>${esc(text)}</span>`;
       host.appendChild(el);
       setTimeout(() => el.remove(), 3200);
+    },
+
+    /**
+     * Unified styled Morbeus Form Modal — completely replaces native browser prompt().
+     * Supports text, textarea, and select fields with keyboard navigation & WCAG styling.
+     */
+    openFormModal({ title, subtitle = '', iconHtml = '', submitLabel = '', fields = [], onSubmit }) {
+      const dlg = document.getElementById('action-dialog');
+      const form = document.getElementById('action-dialog-form');
+      const iconBox = document.getElementById('action-dialog-icon');
+      const titleEl = document.getElementById('action-dialog-title');
+      const subEl = document.getElementById('action-dialog-sub');
+      const bodyEl = document.getElementById('action-dialog-body');
+      const cancelBtn = document.getElementById('action-dialog-cancel');
+      const submitBtn = document.getElementById('action-dialog-submit');
+
+      titleEl.textContent = title;
+      if (subtitle) {
+        subEl.textContent = subtitle;
+        subEl.classList.remove('hidden');
+      } else {
+        subEl.textContent = '';
+        subEl.classList.add('hidden');
+      }
+      if (iconHtml) {
+        iconBox.innerHTML = iconHtml;
+        iconBox.classList.remove('hidden');
+      } else {
+        iconBox.classList.add('hidden');
+      }
+
+      cancelBtn.textContent = t('cancel');
+      submitBtn.textContent = submitLabel || t('confirm');
+
+      bodyEl.innerHTML = `<div class="modal-form-grid">
+        ${fields.map((f) => {
+          const fid = `af-${esc(f.name)}`;
+          let control = '';
+          if (f.type === 'textarea') {
+            control = `<textarea id="${fid}" name="${esc(f.name)}" class="textarea" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}" ${f.required ? 'required' : ''}>${esc(f.value || '')}</textarea>`;
+          } else if (f.type === 'select') {
+            control = `<select id="${fid}" name="${esc(f.name)}" class="select">
+              ${(f.options || []).map((o) => `<option value="${esc(o.value)}" ${o.value === f.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+            </select>`;
+          } else {
+            control = `<input id="${fid}" name="${esc(f.name)}" type="text" class="input" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" ${f.required ? 'required' : ''} />`;
+          }
+          return `<div>
+            <label class="field-lbl" for="${fid}">${esc(f.label)}</label>
+            ${control}
+            ${f.hint ? `<p class="modal-field-hint">${esc(f.hint)}</p>` : ''}
+          </div>`;
+        }).join('')}
+      </div>`;
+
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const values = {};
+        for (const f of fields) {
+          const el = bodyEl.querySelector(`#af-${CSS.escape(f.name)}`);
+          const raw = el ? el.value : '';
+          values[f.name] = typeof raw === 'string' ? raw : '';
+          if (f.required && !values[f.name].trim()) {
+            if (el) el.focus();
+            return;
+          }
+        }
+        dlg.close();
+        if (onSubmit) await onSubmit(values);
+      };
+
+      // Allow Ctrl+Enter to submit from textarea
+      bodyEl.querySelectorAll('textarea').forEach((ta) => {
+        ta.onkeydown = (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            form.requestSubmit();
+          }
+        };
+      });
+
+      if (!dlg.open) dlg.showModal();
+      const firstInput = bodyEl.querySelector('input, textarea, select');
+      if (firstInput) {
+        setTimeout(() => {
+          firstInput.focus();
+          if (firstInput.select && fields[0] && fields[0].selectAll) firstInput.select();
+        }, 0);
+      }
     },
 
     applyVisualSettings() {
@@ -99,7 +188,7 @@
         b.classList.toggle('active', b.dataset.langPick === activeLang);
       });
 
-      // Translate static chrome labels cleanly
+      // Translate ALL static chrome labels & tooltips
       const navMap = { editor: 'navEditor', library: 'navLibrary', converter: 'navConverter', todo: 'navTodo', export: 'navExport', history: 'navHistory' };
       document.querySelectorAll('#main-nav [data-view]').forEach((b) => {
         b.textContent = t(navMap[b.dataset.view] || b.dataset.view);
@@ -113,18 +202,37 @@
         b.classList.toggle('active', b.dataset.layout === s.editorLayout);
       });
 
+      const setTip = (id, key) => {
+        const el = document.getElementById(id);
+        if (el) { el.title = t(key); el.setAttribute('aria-label', t(key)); }
+      };
+      setTip('btn-toggle-sidebar', 'tipSidebar');
+      setTip('btn-brand-home', 'tipBrand');
+      setTip('btn-refresh', 'tipRefresh');
+      setTip('btn-new-folder', 'newFolder');
+      setTip('btn-import-files', 'importFiles');
+      setTip('btn-copy-path', 'tipCopyPath');
+      setTip('btn-settings', 'tipSettings');
+
       const docLabel = document.querySelector('.sidebar .sidebar-label span');
       if (docLabel) docLabel.textContent = t('documents');
       const btnNewFile = document.getElementById('btn-new-file');
       if (btnNewFile) btnNewFile.innerHTML = `${Icons.plus()}<span>${t('newMd')}</span>`;
+      const inlineSubmit = document.getElementById('sidebar-inline-submit');
+      if (inlineSubmit) inlineSubmit.textContent = t('create');
+      const inlineCancel = document.getElementById('sidebar-inline-cancel');
+      if (inlineCancel) inlineCancel.textContent = t('cancel');
+
       const btnPal = document.getElementById('btn-palette');
       if (btnPal) btnPal.innerHTML = `${Icons.command()}<span>${t('cmdPalette')}</span>`;
       const palInput = document.getElementById('palette-input');
       if (palInput) palInput.placeholder = t('palettePh');
       const setTitle = document.getElementById('settings-title');
       if (setTitle) setTitle.textContent = t('settingsTitle');
-      const setDone = document.querySelector('#settings-dialog .modal-foot button');
+      const setDone = document.getElementById('settings-done-btn');
       if (setDone) setDone.textContent = t('done');
+      const statusOffline = document.getElementById('status-offline');
+      if (statusOffline) statusOffline.innerHTML = `<span class="chip-dot"></span>${t('offline')}`;
 
       const themeBtn = document.getElementById('btn-theme');
       if (themeBtn) {
@@ -139,20 +247,21 @@
 
     /**
      * Updates settings cleanly IN PLACE without destroying the active view DOM!
-     * Re-renders view only when language changes so all labels translate immediately.
+     * Re-renders view only when language changes so every label translates immediately.
      */
     async updateSettings(patch) {
       const langChanged = Boolean(patch.language && patch.language !== state.settings.language);
       state.settings = await MorbeusAPI.updateSettings(patch);
       this.applyVisualSettings();
       if (langChanged) {
-        // Also update untouched starter scratchpad language if user hasn't edited it yet
         const doc = this.activeDoc();
-        if (doc && doc.isScratchpad && !doc.dirty && doc.path === '__scratchpad_1__') {
-          doc.name = t('starterName');
-          doc.content = t('starterDoc');
-          doc.savedContent = doc.content;
-          const res = await MorbeusAPI.renderMarkdown(doc.content, '');
+        if (doc) {
+          if (doc.isScratchpad && !doc.dirty && doc.path === '__scratchpad_1__') {
+            doc.name = t('starterName');
+            doc.content = t('starterDoc');
+            doc.savedContent = doc.content;
+          }
+          const res = await MorbeusAPI.renderMarkdown(doc.content, doc.isScratchpad ? '' : doc.path);
           doc.rendered = res.rendered;
           doc.frontmatter = res.frontmatter;
           doc.issues = res.issues;
@@ -181,7 +290,7 @@
 
     resetZoom() {
       this.updateSettings({ editorZoom: 100, previewZoom: 100 });
-      this.toast('Zoom testo al 100%.');
+      this.toast(t('toastZoomReset'));
     },
 
     setView(v) {
@@ -215,11 +324,11 @@
 
     async openNewScratchpad() {
       state.scratchCounter += 1;
-      const initial = `# Nuovo documento ${state.scratchCounter}\n\n`;
+      const initial = `# ${t('draftTitle', { n: state.scratchCounter })}\n\n`;
       const res = await MorbeusAPI.renderMarkdown(initial, '');
       const tab = {
         path: `__scratchpad_${state.scratchCounter}__`,
-        name: `Bozza ${state.scratchCounter}.md`,
+        name: t('draftFileName', { n: state.scratchCounter }),
         content: initial,
         savedContent: '',
         dirty: true,
@@ -312,7 +421,7 @@
       if (ctaBtn) ctaBtn.onclick = () => this.addWorkspace();
       wsHost.querySelectorAll('[data-ws-select]').forEach((b) => { b.onclick = () => { state.activeWorkspaceId = b.dataset.wsSelect; this.renderSidebar(); }; });
       wsHost.querySelectorAll('[data-ws-relink]').forEach((b) => { b.onclick = async () => { await MorbeusAPI.relinkWorkspace(b.dataset.wsRelink); await this.refreshBootstrap(); }; });
-      wsHost.querySelectorAll('[data-ws-unlink]').forEach((b) => { b.onclick = async () => { await MorbeusAPI.removeWorkspace(b.dataset.wsUnlink); await this.refreshBootstrap(); this.toast('Cartella scollegata.'); }; });
+      wsHost.querySelectorAll('[data-ws-unlink]').forEach((b) => { b.onclick = async () => { await MorbeusAPI.removeWorkspace(b.dataset.wsUnlink); await this.refreshBootstrap(); this.toast(t('toastFolderDisconnected')); }; });
       wsHost.querySelectorAll('[data-folder]').forEach((b) => { b.onclick = () => { state.collapsedFolders[b.dataset.folder] = !(state.collapsedFolders[b.dataset.folder] ?? false); this.renderSidebar(); }; });
       wsHost.querySelectorAll('[data-file]').forEach((b) => { b.onclick = () => this.openFile(b.dataset.file); });
 
@@ -362,7 +471,7 @@
     },
 
     async openFile(filePath) {
-      const existing = state.openTabs.find((t) => t.path.toLowerCase() === filePath.toLowerCase());
+      const existing = state.openTabs.find((tab) => tab.path.toLowerCase() === filePath.toLowerCase());
       if (existing) {
         state.activePath = existing.path;
         state.view = 'editor';
@@ -382,7 +491,7 @@
         await this.refreshBootstrap();
         this.renderCurrentView();
       } catch (err) {
-        this.toast(`Errore apertura: ${err.message}`);
+        this.toast(t('toastOpenError', { err: err.message }));
       }
     },
 
@@ -396,7 +505,7 @@
     },
 
     closeTab(filePath) {
-      const idx = state.openTabs.findIndex((t) => t.path.toLowerCase() === filePath.toLowerCase());
+      const idx = state.openTabs.findIndex((tab) => tab.path.toLowerCase() === filePath.toLowerCase());
       if (idx < 0) return;
       state.openTabs.splice(idx, 1);
       if (state.openTabs.length === 0) {
@@ -414,7 +523,7 @@
     },
 
     replaceDocFromDisk(data) {
-      const tab = state.openTabs.find((t) => t.path.toLowerCase() === data.path.toLowerCase());
+      const tab = state.openTabs.find((x) => x.path.toLowerCase() === data.path.toLowerCase());
       if (tab) Object.assign(tab, data, { savedContent: data.content, dirty: false, isScratchpad: false });
       state.conflict = null;
       this.updateStatusbar();
@@ -447,7 +556,7 @@
         state.activePath = doc.path;
         await this.refreshBootstrap();
         this.renderCurrentView();
-        this.toast(`Salvato su disco: ${doc.name}`);
+        this.toast(t('toastSavedPath', { name: doc.name }));
         return;
       }
 
@@ -460,26 +569,26 @@
       this.updateStatusbar();
       if (reason === 'save') {
         const saveSpan = document.querySelector('#btn-save span');
-        if (saveSpan) saveSpan.textContent = 'Salvato';
-        this.toast('Documento salvato su disco.');
+        if (saveSpan) saveSpan.textContent = t('saved');
+        this.toast(t('toastSaved'));
       }
     },
 
     async resolveConflictReload() {
       const doc = this.activeDoc();
       if (!doc) return;
-      await MorbeusAPI.createManualSnapshot(doc.path, doc.content, 'Backup pre-reload da disco');
+      await MorbeusAPI.createManualSnapshot(doc.path, doc.content, t('histPreReloadLabel'));
       const disk = await MorbeusAPI.readFile(doc.path);
       this.replaceDocFromDisk(disk);
       this.renderCurrentView();
-      this.toast('Ricaricato da disco.');
+      this.toast(t('toastReloadedDisk'));
     },
 
     async resolveConflictKeep() {
       const doc = this.activeDoc();
       if (!doc) return;
       if (state.conflict && state.conflict.diskContent) {
-        await MorbeusAPI.createManualSnapshot(doc.path, state.conflict.diskContent, 'Versione esterna prima di sovrascrivere');
+        await MorbeusAPI.createManualSnapshot(doc.path, state.conflict.diskContent, t('histExternalLabel'));
       }
       state.conflict = null;
       await this.saveActiveDocument('save');
@@ -491,7 +600,7 @@
       if (!ws) return;
       state.activeWorkspaceId = ws.id;
       await this.refreshBootstrap();
-      this.toast(`Cartella collegata: ${ws.name}`);
+      this.toast(t('toastFolderConnected', { name: ws.name }));
     },
 
     getActiveWorkspaceDir() {
@@ -505,7 +614,7 @@
         await this.openNewScratchpad();
         return;
       }
-      const fname = name || `nota-${new Date().toISOString().slice(0, 10)}`;
+      const fname = name || `note-${new Date().toISOString().slice(0, 10)}`;
       const created = await MorbeusAPI.createMarkdownFile(target, fname, initialContent);
       const tab = { ...created, savedContent: created.content, dirty: false, isScratchpad: false };
       state.openTabs.push(tab);
@@ -513,17 +622,17 @@
       state.view = 'editor';
       await this.refreshBootstrap();
       this.renderCurrentView();
-      this.toast(`Creato ${created.name}`);
+      this.toast(t('toastCreatedFile', { name: created.name }));
     },
 
     async importFiles() {
       const dir = this.getActiveWorkspaceDir();
-      if (!dir) { this.toast('Collega prima una cartella nella barra laterale.'); return; }
+      if (!dir) { this.toast(t('toastConnectFirst')); return; }
       const imported = await MorbeusAPI.pickAndImportFiles(dir);
       if (imported.length) {
         await this.refreshBootstrap();
         await this.openFile(imported[0]);
-        this.toast(`Importati ${imported.length} file.`);
+        this.toast(t('toastImported', { n: imported.length }));
       }
     },
 
@@ -561,23 +670,23 @@
         { group: 'Lang', label: 'Sprache: Deutsch', run: () => this.updateSettings({ language: 'de' }) },
         { group: 'Lang', label: 'Lingua: Italiano', run: () => this.updateSettings({ language: 'it' }) },
         { group: 'Logo', label: t('setUploadLogo'), run: () => this.pickLogoFlow() },
-        { group: 'Theme', label: state.settings.theme === 'dark' ? t('themeToLight') : t('themeToDark'), run: () => this.updateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' }) },
-        { group: 'View', label: `${t('setWidth')}: ${t('widthFull')}`, run: () => this.updateSettings({ widthMode: 'full' }) },
-        { group: 'File', label: t('newMd'), run: () => this.createNewDocument() },
-        { group: 'Folder', label: t('connectFolder'), run: () => this.addWorkspace() },
-        { group: 'Nav', label: t('navLibrary'), run: () => this.setView('library') },
-        { group: 'Nav', label: t('navConverter'), run: () => this.setView('converter') },
-        { group: 'Nav', label: t('navTodo'), run: () => this.setView('todo') },
-        { group: 'Nav', label: t('navExport'), run: () => this.setView('export') },
-        { group: 'Nav', label: t('navHistory'), run: () => this.setView('history') },
+        { group: t('palGroupTheme'), label: state.settings.theme === 'dark' ? t('themeToLight') : t('themeToDark'), run: () => this.updateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' }) },
+        { group: t('palGroupView'), label: `${t('setWidth')}: ${t('widthFull')}`, run: () => this.updateSettings({ widthMode: 'full' }) },
+        { group: t('palGroupFile'), label: t('newMd'), run: () => this.createNewDocument() },
+        { group: t('palGroupFolder'), label: t('connectFolder'), run: () => this.addWorkspace() },
+        { group: t('palGroupNav'), label: t('navLibrary'), run: () => this.setView('library') },
+        { group: t('palGroupNav'), label: t('navConverter'), run: () => this.setView('converter') },
+        { group: t('palGroupNav'), label: t('navTodo'), run: () => this.setView('todo') },
+        { group: t('palGroupNav'), label: t('navExport'), run: () => this.setView('export') },
+        { group: t('palGroupNav'), label: t('navHistory'), run: () => this.setView('history') },
       ];
       if (doc && doc.rendered && doc.rendered.headings) {
         doc.rendered.headings.forEach((h) => {
-          actions.push({ group: 'Sezione', label: `${'#'.repeat(h.level)} ${h.text}`, run: () => { state.pendingJumpLine = h.line; this.setView('editor'); } });
+          actions.push({ group: t('palGroupSection'), label: `${'#'.repeat(h.level)} ${h.text}`, run: () => { state.pendingJumpLine = h.line; this.setView('editor'); } });
         });
       }
       state.documents.slice(0, 50).forEach((d) => {
-        actions.push({ group: 'File', label: `${d.title} (${d.workspaceName})`, run: () => this.openFile(d.path) });
+        actions.push({ group: t('palGroupFile'), label: `${d.title} (${d.workspaceName})`, run: () => this.openFile(d.path) });
       });
 
       let filtered = actions;
@@ -587,7 +696,7 @@
         selIdx = Math.max(0, Math.min(filtered.length - 1, selIdx));
         list.innerHTML = filtered.map((a, i) => `<li><button type="button" class="tree-btn ${i === selIdx ? 'active' : ''}" data-pal-idx="${i}">
           <span class="chip">${esc(a.group)}</span><span class="tree-label">${esc(a.label)}</span>
-        </button></li>`).join('') || '<li style="padding:14px;text-align:center;color:var(--text-secondary);">Nessun risultato</li>';
+        </button></li>`).join('') || `<li style="padding:14px;text-align:center;color:var(--text-secondary);">${esc(t('paletteEmpty'))}</li>`;
         list.querySelectorAll('[data-pal-idx]').forEach((b) => {
           b.onclick = () => { dlg.close(); filtered[parseInt(b.dataset.palIdx, 10)].run(); };
         });
@@ -610,7 +719,7 @@
       if (!res) return;
       state.customLogoUri = res.uri;
       this.applyVisualSettings();
-      this.toast('Nuovo logo applicato!');
+      this.toast(t('toastLogoApplied'));
     },
 
     openSettingsModal() {
@@ -716,7 +825,7 @@
     document.getElementById('btn-palette').innerHTML = `${Icons.command()}<span>Ctrl+K</span>`;
     document.getElementById('btn-settings').innerHTML = Icons.settings();
     document.getElementById('btn-refresh').innerHTML = Icons.refresh();
-    document.getElementById('btn-new-file').innerHTML = `${Icons.plus()}<span>Nuovo .md</span>`;
+    document.getElementById('btn-new-file').innerHTML = `${Icons.plus()}<span>New .md</span>`;
     document.getElementById('btn-new-folder').innerHTML = Icons.folderPlus();
     document.getElementById('btn-import-files').innerHTML = Icons.upload();
     document.getElementById('btn-copy-path').innerHTML = Icons.copy();
@@ -768,11 +877,11 @@
     document.getElementById('btn-theme').onclick = () =>
       app.updateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' });
     document.getElementById('btn-settings').onclick = () => app.openSettingsModal();
-    document.getElementById('btn-refresh').onclick = () => app.refreshBootstrap().then(() => app.toast('Cartelle aggiornate.'));
+    document.getElementById('btn-refresh').onclick = () => app.refreshBootstrap().then(() => app.toast(t('toastFoldersRefreshed')));
     document.getElementById('btn-import-files').onclick = () => app.importFiles();
     document.getElementById('btn-copy-path').onclick = async () => {
       const d = app.activeDoc();
-      if (d && !d.isScratchpad) { await MorbeusAPI.copyToClipboard(d.path); app.toast('Percorso copiato.'); }
+      if (d && !d.isScratchpad) { await MorbeusAPI.copyToClipboard(d.path); app.toast(t('toastPathCopied')); }
     };
 
     const inlineForm = document.getElementById('sidebar-inline-form');
@@ -780,7 +889,7 @@
     document.getElementById('btn-new-file').onclick = () => {
       if (!app.getActiveWorkspaceDir()) { app.openNewScratchpad(); return; }
       state.inlineMode = 'file';
-      inlineInput.placeholder = 'nome-documento.md';
+      inlineInput.placeholder = t('phNewDoc');
       inlineInput.value = '';
       inlineForm.classList.remove('hidden');
       inlineInput.focus();
@@ -788,7 +897,7 @@
     document.getElementById('btn-new-folder').onclick = () => {
       if (!app.getActiveWorkspaceDir()) { app.addWorkspace(); return; }
       state.inlineMode = 'folder';
-      inlineInput.placeholder = 'nome-cartella';
+      inlineInput.placeholder = t('phNewFolder');
       inlineInput.value = '';
       inlineForm.classList.remove('hidden');
       inlineInput.focus();
@@ -801,7 +910,7 @@
       if (!val || !dir) return;
       inlineForm.classList.add('hidden');
       if (state.inlineMode === 'file') await app.createNewDocument(dir, val);
-      else { await MorbeusAPI.createFolder(dir, val); await app.refreshBootstrap(); app.toast(`Cartella «${val}» creata.`); }
+      else { await MorbeusAPI.createFolder(dir, val); await app.refreshBootstrap(); app.toast(t('toastFolderCreated', { name: val })); }
     };
 
     document.querySelectorAll('#main-nav [data-view]').forEach((b) => { b.onclick = () => app.setView(b.dataset.view); });
@@ -834,7 +943,7 @@
         if (!doc.dirty) {
           app.replaceDocFromDisk(disk);
           app.renderCurrentView();
-          app.toast('File ricaricato da disco (modifica esterna).');
+          app.toast(t('toastExternalReload'));
         } else {
           state.conflict = { filePath: doc.path, kind: 'change', diskContent: disk.content };
           app.renderCurrentView();
@@ -843,8 +952,8 @@
     });
 
     await MorbeusAPI.onPdfExportCompleted((res) => {
-      if (res.ok) app.toast(`PDF salvato: ${res.savedPath}`);
-      else app.toast(`Errore PDF: ${res.error}`);
+      if (res.ok) app.toast(t('toastPdfSaved', { path: res.savedPath }));
+      else app.toast(t('toastPdfError', { err: res.error }));
     });
 
     await app.refreshBootstrap();
@@ -858,7 +967,7 @@
   window.addEventListener('DOMContentLoaded', () => {
     boot().catch((err) => {
       document.getElementById('main-stage').innerHTML =
-        `<div style="padding:32px;color:var(--status-err-text);">Errore avvio: ${esc(err.message)}</div>`;
+        `<div style="padding:32px;color:var(--status-err-text);">${esc(t('toastBootError', { err: err.message }))}</div>`;
     });
   });
 })();

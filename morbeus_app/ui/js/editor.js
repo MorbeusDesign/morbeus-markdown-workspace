@@ -1,18 +1,22 @@
 /* Morbeus Split Editor — Zero-Flicker, Clean Single-Row SVG Toolbar,
    Fixed Vertical Gutter, Insert Dropdown, Live Mermaid & KaTeX, TOC Outline */
 window.MorbeusEditor = (function () {
-  const SLASH_ITEMS = [
-    { label: 'Titolo H1', hint: '# ', insert: '# ' },
-    { label: 'Titolo H2', hint: '## ', insert: '## ' },
-    { label: 'Titolo H3', hint: '### ', insert: '### ' },
-    { label: 'Checklist To-do', hint: '- [ ] ', insert: '- [ ] ' },
-    { label: 'Diagramma Mermaid', hint: 'mermaid', insert: '\n```mermaid\nflowchart LR\n  A[Idea] --> B[Bozza]\n  B --> C[Pubblica]\n```\n' },
-    { label: 'Formula Matematica (LaTeX)', hint: '$$...$$', insert: '\n$$\nE = mc^2\n$$\n' },
-    { label: 'Callout Suggerimento', hint: '[!TIP]', insert: '\n> [!TIP]\n> Inserisci qui una nota evidenziata.\n' },
-    { label: 'Blocco codice', hint: '```', insert: '\n```python\nprint("Ciao!")\n```\n' },
-    { label: 'Tabella 3 colonne', hint: '| | |', insert: '\n| Colonna A | Colonna B | Colonna C |\n| --- | --- | --- |\n| Valore 1 | Valore 2 | Valore 3 |\n' },
-    { label: 'Divisore', hint: '---', insert: '\n---\n\n' },
-  ];
+  const t = (k, v) => MorbeusI18n.t(k, v);
+
+  function getSlashItems() {
+    return [
+      { label: t('fmtH1'), hint: '# ', insert: '# ' },
+      { label: t('fmtH2'), hint: '## ', insert: '## ' },
+      { label: t('fmtH3'), hint: '### ', insert: '### ' },
+      { label: t('fmtTask'), hint: '- [ ] ', insert: '- [ ] ' },
+      { label: t('insMermaid'), hint: 'mermaid', insert: '\n```mermaid\nflowchart LR\n  A[Start] --> B[Draft]\n  B --> C[Publish]\n```\n' },
+      { label: t('insMath'), hint: '$$...$$', insert: '\n$$\nE = mc^2\n$$\n' },
+      { label: t('insCallout'), hint: '[!TIP]', insert: '\n> [!TIP]\n> Highlighted note.\n' },
+      { label: t('fmtCode'), hint: '```', insert: '\n```python\nprint("Hello!")\n```\n' },
+      { label: t('insTable'), hint: '| | |', insert: '\n| Column A | Column B | Column C |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |\n' },
+      { label: t('insDivider'), hint: '---', insert: '\n---\n\n' },
+    ];
+  }
 
   let syncDriver = null;
   let syncTimer = null;
@@ -196,7 +200,7 @@ window.MorbeusEditor = (function () {
     menu.style.left = `${Math.min(window.innerWidth - 290, rect.left + 48)}px`;
     menu.style.top = `${Math.min(window.innerHeight - 360, rect.top + 80)}px`;
 
-    SLASH_ITEMS.forEach((item, idx) => {
+    getSlashItems().forEach((item, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'slash-item' + (idx === 0 ? ' active' : '');
@@ -215,11 +219,11 @@ window.MorbeusEditor = (function () {
     pill.style.left = `${Math.max(12, Math.min(window.innerWidth - 260, clientX - 90))}px`;
     pill.style.top = `${Math.max(64, clientY - 48)}px`;
     [
-      { html: Icons.bold(), title: 'Grassetto', fn: () => wrapSelection(textarea, '**', '**', 'grassetto', onInput) },
-      { html: Icons.italic(), title: 'Corsivo', fn: () => wrapSelection(textarea, '*', '*', 'corsivo', onInput) },
-      { html: Icons.strike(), title: 'Barrato', fn: () => wrapSelection(textarea, '~~', '~~', 'barrato', onInput) },
-      { html: Icons.code(), title: 'Codice inline', fn: () => wrapSelection(textarea, '`', '`', 'codice', onInput) },
-      { html: Icons.link(), title: 'Link', fn: () => wrapSelection(textarea, '[', '](https://)', 'link', onInput) },
+      { html: Icons.bold(), title: t('fmtBold'), fn: () => wrapSelection(textarea, '**', '**', t('phBold'), onInput) },
+      { html: Icons.italic(), title: t('fmtItalic'), fn: () => wrapSelection(textarea, '*', '*', t('phItalic'), onInput) },
+      { html: Icons.strike(), title: t('fmtStrike'), fn: () => wrapSelection(textarea, '~~', '~~', t('phStrike'), onInput) },
+      { html: Icons.code(), title: t('fmtInlineCode'), fn: () => wrapSelection(textarea, '`', '`', t('phCode'), onInput) },
+      { html: Icons.link(), title: t('fmtLink'), fn: () => wrapSelection(textarea, '[', '](https://)', t('phLink'), onInput) },
     ].forEach((a) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -232,8 +236,6 @@ window.MorbeusEditor = (function () {
     document.body.appendChild(pill);
     selectionPillEl = pill;
   }
-
-  const t = (k, v) => MorbeusI18n.t(k, v);
 
   function drawOutline(outlineEl, headings, onJump) {
     if (!outlineEl) return;
@@ -336,11 +338,11 @@ window.MorbeusEditor = (function () {
     const isFav = !doc.isScratchpad && app.state.favorites.some((f) => f.toLowerCase() === doc.path.toLowerCase());
     const seriousIssues = (doc.issues || []).filter((i) => i.severity !== 'info').length;
 
-    const tabsHtml = app.state.openTabs.map((t) => {
-      const active = t.path.toLowerCase() === doc.path.toLowerCase();
-      return `<div class="doc-tab ${active ? 'active' : ''}" data-tab-path="${esc(t.path)}">
-        <span class="doc-tab-name">${t.dirty ? '● ' : ''}${esc(t.name)}</span>
-        <button type="button" class="doc-tab-close" data-close-tab="${esc(t.path)}" title="Chiudi scheda">${Icons.close()}</button>
+    const tabsHtml = app.state.openTabs.map((tab) => {
+      const active = tab.path.toLowerCase() === doc.path.toLowerCase();
+      return `<div class="doc-tab ${active ? 'active' : ''}" data-tab-path="${esc(tab.path)}">
+        <span class="doc-tab-name">${tab.dirty ? '● ' : ''}${esc(tab.name)}</span>
+        <button type="button" class="doc-tab-close" data-close-tab="${esc(tab.path)}" title="${t('closeTab')}">${Icons.close()}</button>
       </div>`;
     }).join('');
 
@@ -360,25 +362,25 @@ window.MorbeusEditor = (function () {
     container.innerHTML = `
       <div class="tabbar" id="doc-tabbar">
         ${tabsHtml}
-        <button type="button" id="tab-new-btn" class="icon-btn" style="height:30px;min-width:30px;padding:0;" title="Nuova bozza">${Icons.plus()}</button>
+        <button type="button" id="tab-new-btn" class="icon-btn" style="height:30px;min-width:30px;padding:0;" title="${t('newDraft')}">${Icons.plus()}</button>
       </div>
       ${conflictHtml}
 
       <!-- Clean Single-Row Editorial Formatting Bar -->
       <div class="editor-toolbar">
         <div class="toolbar-cluster">
-          <button type="button" class="icon-btn" data-fmt="bold" title="Grassetto (Ctrl+B)">${Icons.bold()}</button>
-          <button type="button" class="icon-btn" data-fmt="italic" title="Corsivo (Ctrl+I)">${Icons.italic()}</button>
-          <button type="button" class="icon-btn" data-fmt="strike" title="Barrato">${Icons.strike()}</button>
+          <button type="button" class="icon-btn" data-fmt="bold" title="${t('fmtBold')}">${Icons.bold()}</button>
+          <button type="button" class="icon-btn" data-fmt="italic" title="${t('fmtItalic')}">${Icons.italic()}</button>
+          <button type="button" class="icon-btn" data-fmt="strike" title="${t('fmtStrike')}">${Icons.strike()}</button>
           <span class="toolbar-sep"></span>
-          <button type="button" class="icon-btn" data-fmt="h1" title="Titolo H1" style="font-weight:700;">H1</button>
-          <button type="button" class="icon-btn" data-fmt="h2" title="Titolo H2" style="font-weight:700;">H2</button>
-          <button type="button" class="icon-btn" data-fmt="h3" title="Titolo H3" style="font-weight:700;">H3</button>
+          <button type="button" class="icon-btn" data-fmt="h1" title="${t('fmtH1')}" style="font-weight:700;">H1</button>
+          <button type="button" class="icon-btn" data-fmt="h2" title="${t('fmtH2')}" style="font-weight:700;">H2</button>
+          <button type="button" class="icon-btn" data-fmt="h3" title="${t('fmtH3')}" style="font-weight:700;">H3</button>
           <span class="toolbar-sep"></span>
-          <button type="button" class="icon-btn" data-fmt="ul" title="Elenco puntato">${Icons.list()}</button>
-          <button type="button" class="icon-btn" data-fmt="task" title="Checklist">${Icons.checkSquare()}</button>
-          <button type="button" class="icon-btn" data-fmt="quote" title="Citazione">${Icons.quote()}</button>
-          <button type="button" class="icon-btn" data-fmt="code" title="Blocco codice">${Icons.code()}</button>
+          <button type="button" class="icon-btn" data-fmt="ul" title="${t('fmtUl')}">${Icons.list()}</button>
+          <button type="button" class="icon-btn" data-fmt="task" title="${t('fmtTask')}">${Icons.checkSquare()}</button>
+          <button type="button" class="icon-btn" data-fmt="quote" title="${t('fmtQuote')}">${Icons.quote()}</button>
+          <button type="button" class="icon-btn" data-fmt="code" title="${t('fmtCode')}">${Icons.code()}</button>
           <span class="toolbar-sep"></span>
 
           <div class="dropdown-wrap">
@@ -394,7 +396,7 @@ window.MorbeusEditor = (function () {
             </div>
           </div>
 
-          <button type="button" class="icon-btn ${findOpen ? 'active' : ''}" id="btn-find-toggle" title="Ctrl+F">${Icons.search()}</button>
+          <button type="button" class="icon-btn ${findOpen ? 'active' : ''}" id="btn-find-toggle" title="${t('fmtFind')}">${Icons.search()}</button>
         </div>
 
         <div class="toolbar-cluster">
@@ -443,7 +445,7 @@ window.MorbeusEditor = (function () {
         <div class="split-container width-${widthMode}" id="split-container">
           <div class="pane pane-editor" id="pane-editor">
             <div class="pane-mini-header ${s.zoomLinked ? 'hidden' : ''}" id="ed-mini-hdr">
-              <span>MARKDOWN</span>
+              <span>${t('paneMarkdown')}</span>
               <span class="zoom-control" style="height:28px;">
                 <button type="button" class="zoom-btn" id="ed-z-out">−</button>
                 <span class="zoom-readout" id="ed-z-val">${s.editorZoom || 100}%</span>
@@ -453,16 +455,16 @@ window.MorbeusEditor = (function () {
             <div class="editor-scroll-wrap">
               <div class="line-gutter ${s.lineNumbers ? '' : 'hidden'}" id="line-gutter" aria-hidden="true">1</div>
               <div class="editor-column">
-                <textarea id="md-textarea" class="md-textarea" spellcheck="true" aria-label="Editor Markdown"></textarea>
+                <textarea id="md-textarea" class="md-textarea" spellcheck="true" aria-label="Markdown Editor"></textarea>
               </div>
             </div>
           </div>
 
-          <div class="split-resizer" id="split-resizer" title="Trascina per ridimensionare · Doppio clic per 50/50"></div>
+          <div class="split-resizer" id="split-resizer" title="${t('resizerTip')}"></div>
 
           <div class="pane pane-preview" id="pane-preview">
             <div class="pane-mini-header ${s.zoomLinked ? 'hidden' : ''}" id="pr-mini-hdr">
-              <span>ANTEPRIMA</span>
+              <span>${t('panePreview')}</span>
               <span class="zoom-control" style="height:28px;">
                 <button type="button" class="zoom-btn" id="pr-z-out">−</button>
                 <span class="zoom-readout" id="pr-z-val">${s.previewZoom || 100}%</span>
@@ -475,7 +477,7 @@ window.MorbeusEditor = (function () {
           </div>
         </div>
 
-        <aside class="outline-panel ${s.outlineOpen ? '' : 'hidden'}" id="outline-panel" aria-label="Indice documento"></aside>
+        <aside class="outline-panel ${s.outlineOpen ? '' : 'hidden'}" id="outline-panel" aria-label="${t('outline')}"></aside>
       </div>
     `;
 
@@ -538,7 +540,7 @@ window.MorbeusEditor = (function () {
           const slot = container.querySelector('#conflict-diff-slot');
           if (!slot.classList.contains('hidden')) { slot.classList.add('hidden'); return; }
           const diff = await MorbeusAPI.computeTextDiff(conflict.diskContent || '', doc.content);
-          slot.innerHTML = `<div class="field-lbl">Confronto: Disco (−) vs La tua versione (+)</div>
+          slot.innerHTML = `<div class="field-lbl">${t('conflictDiffHead')}</div>
             <div class="diff-box">${diff.unified.map((r) => `<div class="diff-row ${r.kind}">${esc(r.text)}</div>`).join('')}</div>`;
           slot.classList.remove('hidden');
         };
@@ -581,7 +583,7 @@ window.MorbeusEditor = (function () {
       app.updateDraftContent(nextText);
       updateGutter(textarea, gutter);
       const saveSpan = container.querySelector('#btn-save span');
-      if (saveSpan) saveSpan.textContent = doc.isScratchpad ? 'Salva .md' : doc.dirty ? 'Salva' : 'Salvato';
+      if (saveSpan) saveSpan.textContent = doc.isScratchpad ? t('saveMd') : doc.dirty ? t('save') : t('saved');
 
       clearTimeout(renderTimer);
       renderTimer = setTimeout(async () => {
@@ -609,9 +611,9 @@ window.MorbeusEditor = (function () {
       const fCnt = container.querySelector('#find-count');
       const updateMatches = () => {
         findQuery = fIn.value;
-        if (!findQuery) { fCnt.textContent = '0 corrispondenze'; return; }
+        if (!findQuery) { fCnt.textContent = t('matchesFound', { n: 0 }); return; }
         const matches = textarea.value.toLowerCase().split(findQuery.toLowerCase()).length - 1;
-        fCnt.textContent = `${matches} trovati`;
+        fCnt.textContent = t('matchesFound', { n: matches });
       };
       updateMatches();
       fIn.oninput = updateMatches;
@@ -642,7 +644,7 @@ window.MorbeusEditor = (function () {
         textarea.value = textarea.value.replace(new RegExp(escaped, 'gi'), replaceQuery);
         handleTextUpdate(textarea.value);
         updateMatches();
-        app.toast('Tutte le occorrenze sostituite.');
+        app.toast(t('toastReplacedAll'));
       };
     }
 
@@ -651,20 +653,20 @@ window.MorbeusEditor = (function () {
       btn.onclick = async () => {
         insertDrop.classList.add('hidden');
         const f = btn.dataset.fmt;
-        if (f === 'bold') wrapSelection(textarea, '**', '**', 'grassetto', handleTextUpdate);
-        else if (f === 'italic') wrapSelection(textarea, '*', '*', 'corsivo', handleTextUpdate);
-        else if (f === 'strike') wrapSelection(textarea, '~~', '~~', 'barrato', handleTextUpdate);
+        if (f === 'bold') wrapSelection(textarea, '**', '**', t('phBold'), handleTextUpdate);
+        else if (f === 'italic') wrapSelection(textarea, '*', '*', t('phItalic'), handleTextUpdate);
+        else if (f === 'strike') wrapSelection(textarea, '~~', '~~', t('phStrike'), handleTextUpdate);
         else if (f === 'h1') insertLinePrefix(textarea, '# ', handleTextUpdate);
         else if (f === 'h2') insertLinePrefix(textarea, '## ', handleTextUpdate);
         else if (f === 'h3') insertLinePrefix(textarea, '### ', handleTextUpdate);
         else if (f === 'ul') insertLinePrefix(textarea, '- ', handleTextUpdate);
         else if (f === 'task') insertLinePrefix(textarea, '- [ ] ', handleTextUpdate);
         else if (f === 'quote') insertLinePrefix(textarea, '> ', handleTextUpdate);
-        else if (f === 'code') insertSnippet(textarea, '\n```python\n# codice qui\n```\n', handleTextUpdate);
-        else if (f === 'table') insertSnippet(textarea, '\n| Colonna A | Colonna B | Colonna C |\n| --- | --- | --- |\n| Valore 1 | Valore 2 | Valore 3 |\n', handleTextUpdate);
-        else if (f === 'mermaid') insertSnippet(textarea, '\n```mermaid\nflowchart LR\n  A[Avvio] --> B[Revisione]\n  B --> C[Export]\n```\n', handleTextUpdate);
+        else if (f === 'code') insertSnippet(textarea, '\n```python\n# code\n```\n', handleTextUpdate);
+        else if (f === 'table') insertSnippet(textarea, '\n| Column A | Column B | Column C |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |\n', handleTextUpdate);
+        else if (f === 'mermaid') insertSnippet(textarea, '\n```mermaid\nflowchart LR\n  A[Start] --> B[Review]\n  B --> C[Export]\n```\n', handleTextUpdate);
         else if (f === 'math') insertSnippet(textarea, '\n$$\nE = mc^2\n$$\n', handleTextUpdate);
-        else if (f === 'callout') insertSnippet(textarea, '\n> [!TIP]\n> Nota evidenziata per il lettore.\n', handleTextUpdate);
+        else if (f === 'callout') insertSnippet(textarea, '\n> [!TIP]\n> Highlighted note.\n', handleTextUpdate);
         else if (f === 'image') {
           const picked = await MorbeusAPI.pickLocalImage(doc.isScratchpad ? '' : doc.path);
           if (picked) insertSnippet(textarea, `![${picked.alt}](${picked.src})`, handleTextUpdate);
@@ -684,8 +686,8 @@ window.MorbeusEditor = (function () {
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Escape') { closeFloatingMenus(); return; }
       if (e.key === 'Tab') { e.preventDefault(); insertSnippet(textarea, '  ', handleTextUpdate); return; }
-      if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); wrapSelection(textarea, '**', '**', 'grassetto', handleTextUpdate); }
-      else if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); wrapSelection(textarea, '*', '*', 'corsivo', handleTextUpdate); }
+      if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); wrapSelection(textarea, '**', '**', t('phBold'), handleTextUpdate); }
+      else if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); wrapSelection(textarea, '*', '*', t('phItalic'), handleTextUpdate); }
       else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); findOpen = true; app.renderCurrentView(); setTimeout(() => { const el = container.querySelector('#find-in'); if (el) el.focus(); }, 20); }
     });
 
@@ -842,7 +844,7 @@ window.MorbeusEditor = (function () {
       doc.frontmatter = res.frontmatter;
       doc.issues = res.issues;
       app.renderCurrentView();
-      app.toast('Frontmatter YAML aggiornato.');
+      app.toast(t('toastFmUpdated'));
     };
     drawerEl.querySelectorAll('[data-jump-line]').forEach((b) => { b.onclick = () => onJump(parseInt(b.dataset.jumpLine, 10)); });
   }

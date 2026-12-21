@@ -82,7 +82,41 @@ BLOCK_OPEN_TOKENS = {
 }
 
 
-def render_markdown_preview(markdown_text: str) -> dict[str, Any]:
+CALLOUT_LABELS: dict[str, dict[str, str]] = {
+    "en": {"NOTE": "Note", "TIP": "Tip", "IMPORTANT": "Important", "WARNING": "Warning", "CAUTION": "Caution"},
+    "de": {"NOTE": "Hinweis", "TIP": "Tipp", "IMPORTANT": "Wichtig", "WARNING": "Warnung", "CAUTION": "Achtung"},
+    "it": {"NOTE": "Nota", "TIP": "Suggerimento", "IMPORTANT": "Importante", "WARNING": "Attenzione", "CAUTION": "Avviso"},
+}
+
+LINT_MSGS: dict[str, dict[str, str]] = {
+    "en": {
+        "missing_fm": "No YAML frontmatter (you can add it from the Inspector).",
+        "invalid_yaml": "Invalid YAML frontmatter: {err}",
+        "heading_jump": "Heading hierarchy jump: H{prev} → H{lvl} (\"{title}\").",
+        "missing_alt": "Image missing alt text: {src}",
+        "missing_img": "Local image not found on disk: {src}",
+        "missing_link": "Local link not found on disk: {href}",
+    },
+    "de": {
+        "missing_fm": "Kein YAML-Frontmatter vorhanden (über den Inspector hinzufügbar).",
+        "invalid_yaml": "Ungültiges YAML-Frontmatter: {err}",
+        "heading_jump": "Überschriftensprung: H{prev} → H{lvl} („{title}“).",
+        "missing_alt": "Bild ohne Alternativtext (alt): {src}",
+        "missing_img": "Lokales Bild nicht auf Festplatte gefunden: {src}",
+        "missing_link": "Lokaler Link nicht auf Festplatte gefunden: {href}",
+    },
+    "it": {
+        "missing_fm": "Nessun frontmatter YAML (puoi aggiungerlo dall'Inspector).",
+        "invalid_yaml": "Frontmatter YAML non valido: {err}",
+        "heading_jump": "Salto gerarchia heading: H{prev} → H{lvl} («{title}»).",
+        "missing_alt": "Immagine priva di testo alternativo (alt): {src}",
+        "missing_img": "Immagine locale mancante su disco: {src}",
+        "missing_link": "Link locale non trovato su disco: {href}",
+    },
+}
+
+
+def render_markdown_preview(markdown_text: str, lang: str = "en") -> dict[str, Any]:
     tokens = _PREVIEW_MD.parse(markdown_text)
     headings: list[dict[str, Any]] = []
     slug_counts: dict[str, int] = {}
@@ -108,17 +142,12 @@ def render_markdown_preview(markdown_text: str) -> dict[str, Any]:
 
     rendered_html = _PREVIEW_MD.renderer.render(tokens, _PREVIEW_MD.options, {})
     # Transform GitHub-style callout blockquotes: > [!NOTE], [!TIP], [!WARNING], [!IMPORTANT], [!CAUTION]
+    labels = CALLOUT_LABELS.get(lang, CALLOUT_LABELS["en"])
+
     def _callout_sub(match: re.Match[str]) -> str:
         bq_attrs = match.group(1) or ""
         p_attrs = match.group(2) or ""
         kind = match.group(3).upper()
-        labels = {
-            "NOTE": "Nota",
-            "TIP": "Suggerimento",
-            "IMPORTANT": "Importante",
-            "WARNING": "Attenzione",
-            "CAUTION": "Avviso",
-        }
         return (
             f'<blockquote{bq_attrs} class="callout callout-{kind.lower()}">'
             f'<div class="callout-title">{labels.get(kind, kind)}</div><p{p_attrs}>'
@@ -227,8 +256,9 @@ def strip_frontmatter(markdown_text: str) -> str:
     return markdown_text[match.end():].lstrip("\r\n")
 
 
-def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[dict[str, Any]]:
+def lint_markdown_document(markdown_text: str, file_path: str | None, lang: str = "en") -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
+    msgs = LINT_MSGS.get(lang, LINT_MSGS["en"])
     fm = parse_frontmatter(markdown_text)
     if not fm["hasFrontmatter"]:
         issues.append(
@@ -237,7 +267,7 @@ def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[di
                 "code": "missing-frontmatter",
                 "severity": "info",
                 "line": 1,
-                "message": "Nessun frontmatter YAML (puoi aggiungerlo dall'Inspector).",
+                "message": msgs["missing_fm"],
             }
         )
     elif not fm["valid"]:
@@ -247,7 +277,7 @@ def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[di
                 "code": "invalid-yaml",
                 "severity": "error",
                 "line": 1,
-                "message": f"Frontmatter YAML non valido: {fm['error']}",
+                "message": msgs["invalid_yaml"].format(err=fm["error"]),
             }
         )
 
@@ -282,7 +312,7 @@ def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[di
                         "code": "heading-jump",
                         "severity": "warning",
                         "line": idx,
-                        "message": f"Salto gerarchia heading: H{prev_level} → H{lvl} («{hm.group(2).strip()[:42]}»).",
+                        "message": msgs["heading_jump"].format(prev=prev_level, lvl=lvl, title=hm.group(2).strip()[:42]),
                     }
                 )
             prev_level = lvl
@@ -297,7 +327,7 @@ def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[di
                         "code": "missing-alt",
                         "severity": "warning",
                         "line": idx,
-                        "message": f"Immagine priva di testo alternativo (alt): {src}",
+                        "message": msgs["missing_alt"].format(src=src),
                     }
                 )
             if base_dir and not re.match(r"^(https?:|data:)", src, re.IGNORECASE):
@@ -310,7 +340,7 @@ def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[di
                             "code": "broken-local-ref",
                             "severity": "error",
                             "line": idx,
-                            "message": f"Immagine locale mancante su disco: {src}",
+                            "message": msgs["missing_img"].format(src=src),
                         }
                     )
 
@@ -326,7 +356,7 @@ def lint_markdown_document(markdown_text: str, file_path: str | None) -> list[di
                             "code": "broken-local-ref",
                             "severity": "error",
                             "line": idx,
-                            "message": f"Link locale non trovato su disco: {href}",
+                            "message": msgs["missing_link"].format(href=href),
                         }
                     )
 

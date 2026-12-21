@@ -86,6 +86,65 @@ class MorbeusBridge(QObject):
             )
         return out
 
+    def _lang(self) -> str:
+        return str(self.meta.get_settings().get("language") or "en")
+
+    def _dlg_str(self, key: str) -> str:
+        lang = self._lang()
+        table = {
+            "pick_logo": {
+                "en": "Choose a new application logo",
+                "de": "Neues App-Logo wählen",
+                "it": "Scegli un nuovo logo per l'applicazione",
+            },
+            "save_md": {
+                "en": "Save Markdown document",
+                "de": "Markdown-Dokument speichern",
+                "it": "Salva documento Markdown",
+            },
+            "pick_img": {
+                "en": "Insert local image",
+                "de": "Lokales Bild einfügen",
+                "it": "Inserisci immagine locale",
+            },
+            "add_ws": {
+                "en": "Connect a local folder to Workspace",
+                "de": "Lokalen Ordner mit Workspace verbinden",
+                "it": "Collega una cartella locale al Workspace",
+            },
+            "relink_ws": {
+                "en": "Relink moved folder",
+                "de": "Verschobenen Ordner neu verknüpfen",
+                "it": "Ricollega la cartella spostata",
+            },
+            "import_files": {
+                "en": "Import Markdown or Text files (.md, .txt)",
+                "de": "Markdown- oder Textdateien importieren (.md, .txt)",
+                "it": "Importa file Markdown o Testo (.md, .txt)",
+            },
+            "pick_txt": {
+                "en": "Load text file (.txt)",
+                "de": "Textdatei laden (.txt)",
+                "it": "Carica file di testo (.txt)",
+            },
+            "pick_todo_dir": {
+                "en": "Choose folder for To-do lists (.md)",
+                "de": "Ordner für To-do-Listen wählen (.md)",
+                "it": "Scegli cartella per le liste To-do (.md)",
+            },
+            "export_file": {
+                "en": "Export file",
+                "de": "Datei exportieren",
+                "it": "Esporta file",
+            },
+            "export_pdf": {
+                "en": "Export Offline PDF",
+                "de": "Offline-PDF exportieren",
+                "it": "Esporta PDF Offline",
+            },
+        }
+        return table.get(key, {}).get(lang, table.get(key, {}).get("en", key))
+
     @staticmethod
     def _ok(data: Any) -> str:
         return json.dumps({"ok": True, "data": data}, ensure_ascii=False)
@@ -152,9 +211,9 @@ class MorbeusBridge(QObject):
         try:
             fp, _ = QFileDialog.getOpenFileName(
                 self._window,
-                "Scegli un nuovo logo per l'applicazione",
+                self._dlg_str("pick_logo"),
                 str(Path.home()),
-                "Immagini e SVG (*.svg *.png *.jpg *.jpeg *.webp *.ico);;Tutti i file (*.*)",
+                "Images & SVG (*.svg *.png *.jpg *.jpeg *.webp *.ico);;All files (*.*)",
             )
             if not fp:
                 return self._ok(None)
@@ -184,7 +243,7 @@ class MorbeusBridge(QObject):
             clean = sanitize_filename(suggested_name.removesuffix(".md"), "nuovo-documento")
             out_path, _ = QFileDialog.getSaveFileName(
                 self._window,
-                "Salva documento Markdown",
+                self._dlg_str("save_md"),
                 str(Path.home() / f"{clean}.md"),
                 "Markdown (*.md)",
             )
@@ -204,9 +263,9 @@ class MorbeusBridge(QObject):
             start_dir = str(Path(base_file_path).parent) if base_file_path else str(Path.home())
             fp, _ = QFileDialog.getOpenFileName(
                 self._window,
-                "Inserisci immagine locale",
+                self._dlg_str("pick_img"),
                 start_dir,
-                "Immagini (*.png *.jpg *.jpeg *.webp *.gif *.svg);;Tutti i file (*.*)",
+                "Images (*.png *.jpg *.jpeg *.webp *.gif *.svg);;All files (*.*)",
             )
             if not fp:
                 return self._ok(None)
@@ -258,7 +317,7 @@ class MorbeusBridge(QObject):
     def pickAndAddWorkspace(self) -> str:
         folder = QFileDialog.getExistingDirectory(
             self._window,
-            "Collega una cartella locale al Workspace",
+            self._dlg_str("add_ws"),
             str(Path.home()),
         )
         if not folder:
@@ -270,7 +329,7 @@ class MorbeusBridge(QObject):
     @Slot(str, result=str)
     def relinkWorkspace(self, workspace_id: str) -> str:
         folder = QFileDialog.getExistingDirectory(
-            self._window, "Ricollega la cartella spostata", str(Path.home())
+            self._window, self._dlg_str("relink_ws"), str(Path.home())
         )
         if not folder:
             return self._ok(None)
@@ -302,9 +361,10 @@ class MorbeusBridge(QObject):
             content = p.read_text(encoding="utf-8", errors="replace")
             st = p.stat()
             self.meta.record_recent(str(p))
-            rendered = render_markdown_preview(content)
+            lang = self._lang()
+            rendered = render_markdown_preview(content, lang)
             fm = parse_frontmatter(content)
-            issues = lint_markdown_document(content, str(p))
+            issues = lint_markdown_document(content, str(p), lang)
             return self._ok(
                 {
                     "path": str(p),
@@ -431,9 +491,9 @@ class MorbeusBridge(QObject):
     def pickAndImportFiles(self, target_dir: str) -> str:
         files, _ = QFileDialog.getOpenFileNames(
             self._window,
-            "Importa file Markdown o Testo (.md, .txt)",
+            self._dlg_str("import_files"),
             str(Path.home()),
-            "Markdown e Testo (*.md *.markdown *.txt);;Tutti i file (*.*)",
+            "Markdown & Text (*.md *.markdown *.txt);;All files (*.*)",
         )
         if not files:
             return self._ok([])
@@ -458,9 +518,10 @@ class MorbeusBridge(QObject):
     @Slot(str, str, result=str)
     def renderMarkdown(self, content: str, file_path: str) -> str:
         try:
-            rendered = render_markdown_preview(content)
+            lang = self._lang()
+            rendered = render_markdown_preview(content, lang)
             fm = parse_frontmatter(content)
-            issues = lint_markdown_document(content, file_path or None)
+            issues = lint_markdown_document(content, file_path or None, lang)
             return self._ok({"rendered": rendered, "frontmatter": fm, "issues": issues})
         except Exception as exc:
             return self._err(str(exc))
@@ -478,7 +539,7 @@ class MorbeusBridge(QObject):
         try:
             opts = json.loads(options_json)
             md = convert_txt_to_markdown(raw_txt, opts)
-            preview = render_markdown_preview(md)["html"]
+            preview = render_markdown_preview(md, self._lang())["html"]
             return self._ok({"markdown": md, "previewHtml": preview})
         except Exception as exc:
             return self._err(str(exc))
@@ -487,9 +548,9 @@ class MorbeusBridge(QObject):
     def pickTxtFile(self) -> str:
         fp, _ = QFileDialog.getOpenFileName(
             self._window,
-            "Carica file di testo (.txt)",
+            self._dlg_str("pick_txt"),
             str(Path.home()),
-            "File di testo (*.txt *.text *.log *.md);;Tutti i file (*.*)",
+            "Text files (*.txt *.text *.log *.md);;All files (*.*)",
         )
         if not fp:
             return self._ok(None)
@@ -539,7 +600,7 @@ class MorbeusBridge(QObject):
     @Slot(result=str)
     def pickTodoDirectory(self) -> str:
         folder = QFileDialog.getExistingDirectory(
-            self._window, "Scegli cartella per le liste To-do (.md)", str(self.todo.get_todo_dir())
+            self._window, self._dlg_str("pick_todo_dir"), str(self.todo.get_todo_dir())
         )
         if not folder:
             return self._ok(None)
@@ -588,6 +649,7 @@ class MorbeusBridge(QObject):
                     "showHeader": True,
                     "showFooter": True,
                     "defaultFileName": f"{base}.pdf",
+                    "language": self._lang(),
                 }
             )
         return self._err("Formato non supportato.")
@@ -620,7 +682,7 @@ class MorbeusBridge(QObject):
     def _save_text_dialog(self, content: str, default_name: str, file_filter: str) -> str:
         out_path, _ = QFileDialog.getSaveFileName(
             self._window,
-            "Esporta file",
+            self._dlg_str("export_file"),
             str(Path.home() / default_name),
             file_filter,
         )
@@ -642,12 +704,13 @@ class MorbeusBridge(QObject):
             default_name += ".pdf"
         out_path, _ = QFileDialog.getSaveFileName(
             self._window,
-            "Esporta PDF Offline",
+            self._dlg_str("export_pdf"),
             str(Path.home() / default_name),
-            "Documento PDF (*.pdf)",
+            "PDF Document (*.pdf)",
         )
         if not out_path:
             return self._ok({"canceled": True})
+        options.setdefault("language", self._lang())
 
         def _done(success: bool, result_path: str) -> None:
             self.pdfExportCompleted.emit(

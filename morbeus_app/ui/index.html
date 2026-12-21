@@ -14,16 +14,16 @@
     <!-- Refined Single-Row Topbar -->
     <header class="topbar">
       <div class="topbar-group">
-        <button type="button" id="btn-toggle-sidebar" class="icon-btn" title="Mostra/nascondi barra laterale (Ctrl+\)" aria-label="Sidebar"></button>
-        <button type="button" id="btn-brand-home" class="brand-btn" title="Impostazioni brand e logo">
+        <button type="button" id="btn-toggle-sidebar" class="icon-btn" title="Toggle sidebar (Ctrl+\)" aria-label="Sidebar"></button>
+        <button type="button" id="btn-brand-home" class="brand-btn" title="Brand & appearance settings">
           <img id="topbar-logo" class="brand-logo" src="./assets/brand/logo.svg" alt="Logo" />
           <span id="topbar-brand-name">Morbeus Markdown Workspace</span>
         </button>
       </div>
 
-      <nav class="segmented" aria-label="Sezioni principali" id="main-nav">
+      <nav class="segmented" aria-label="Main sections" id="main-nav">
         <button type="button" class="seg-btn" data-view="editor">Editor</button>
-        <button type="button" class="seg-btn" data-view="library">Libreria</button>
+        <button type="button" class="seg-btn" data-view="library">Library</button>
         <button type="button" class="seg-btn" data-view="converter">TXT → MD</button>
         <button type="button" class="seg-btn" data-view="todo">To-do</button>
         <button type="button" class="seg-btn" data-view="export">Export</button>
@@ -31,10 +31,10 @@
       </nav>
 
       <div class="topbar-group">
-        <div id="layout-switcher" class="segmented" role="group" aria-label="Modalità vista">
-          <button type="button" class="seg-btn" data-layout="editor">Sorgente</button>
+        <div id="layout-switcher" class="segmented" role="group" aria-label="View mode">
+          <button type="button" class="seg-btn" data-layout="editor">Source</button>
           <button type="button" class="seg-btn" data-layout="split">Split</button>
-          <button type="button" class="seg-btn" data-layout="preview">Anteprima</button>
+          <button type="button" class="seg-btn" data-layout="preview">Preview</button>
           <button type="button" class="seg-btn" data-layout="focus">Focus</button>
         </div>
 
@@ -54,22 +54,22 @@
 
     <!-- Body Grid -->
     <div id="body-grid" class="body-grid">
-      <aside class="sidebar" aria-label="Esplora Cartelle">
+      <aside class="sidebar" aria-label="Folder Explorer">
         <div class="sidebar-block">
           <div class="sidebar-label">
-            <span>Documenti</span>
-            <button type="button" id="btn-refresh" class="icon-btn" style="height:26px;min-width:26px;padding:0;" title="Aggiorna"></button>
+            <span>Documents</span>
+            <button type="button" id="btn-refresh" class="icon-btn" style="height:26px;min-width:26px;padding:0;" title="Refresh"></button>
           </div>
           <div style="display:flex;gap:8px;">
             <button type="button" id="btn-new-file" class="btn-primary sm" style="flex:1;"></button>
-            <button type="button" id="btn-new-folder" class="icon-btn bordered" title="Nuova cartella" aria-label="Nuova cartella"></button>
-            <button type="button" id="btn-import-files" class="icon-btn bordered" title="Importa .md / .txt" aria-label="Importa file"></button>
+            <button type="button" id="btn-new-folder" class="icon-btn bordered" title="New folder" aria-label="New folder"></button>
+            <button type="button" id="btn-import-files" class="icon-btn bordered" title="Import .md / .txt" aria-label="Import files"></button>
           </div>
           <form id="sidebar-inline-form" class="hidden" style="margin-top:12px;display:grid;gap:8px;">
-            <input id="sidebar-inline-input" class="input" type="text" placeholder="nome-documento.md" />
+            <input id="sidebar-inline-input" class="input" type="text" placeholder="document-name.md" />
             <div style="display:flex;gap:8px;">
-              <button type="submit" class="btn-primary sm" style="flex:1;">Crea</button>
-              <button type="button" id="sidebar-inline-cancel" class="btn-outline sm">Annulla</button>
+              <button type="submit" id="sidebar-inline-submit" class="btn-primary sm" style="flex:1;">Create</button>
+              <button type="button" id="sidebar-inline-cancel" class="btn-outline sm">Cancel</button>
             </div>
           </form>
         </div>
@@ -84,17 +84,17 @@
     <!-- Quiet Statusbar -->
     <footer class="statusbar" id="statusbar">
       <div class="topbar-group">
-        <span class="chip ok"><span class="chip-dot"></span>Offline</span>
-        <span id="status-watch" class="chip"><span class="chip-dot"></span>Locale</span>
-        <span id="status-save" class="chip hidden"><span class="chip-dot"></span>Salvato</span>
+        <span id="status-offline" class="chip ok"><span class="chip-dot"></span>Offline</span>
+        <span id="status-watch" class="chip"><span class="chip-dot"></span>Local draft</span>
+        <span id="status-save" class="chip hidden"><span class="chip-dot"></span>Saved</span>
       </div>
       <div id="status-path-wrap" class="topbar-group hidden" style="flex:1;justify-content:center;overflow:hidden;">
         <div class="cli-box" id="status-path-box">
           <span class="cli-box-text" id="status-path-text"></span>
-          <button type="button" id="btn-copy-path" class="icon-btn" style="height:24px;min-width:24px;padding:0;" title="Copia percorso"></button>
+          <button type="button" id="btn-copy-path" class="icon-btn" style="height:24px;min-width:24px;padding:0;" title="Copy path"></button>
         </div>
       </div>
-      <div class="topbar-group" id="status-metrics">Pronto</div>
+      <div class="topbar-group" id="status-metrics">Ready</div>
     </footer>
   </div>
 
@@ -102,7 +102,7 @@
   <dialog id="palette-dialog" class="modal" style="margin-top:9vh;" aria-label="Command Palette">
     <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;background:var(--bg-subtle);border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);">
       <span style="color:var(--accent);font-weight:700;">&gt;</span>
-      <input id="palette-input" type="text" placeholder="cerca comando, file .md, sezione o tema…" style="flex:1;border:none;background:transparent;outline:none;font-family:var(--font-mono);font-size:14.5px;color:var(--text-primary);" />
+      <input id="palette-input" type="text" placeholder="search commands, .md files, headings, or theme…" style="flex:1;border:none;background:transparent;outline:none;font-family:var(--font-mono);font-size:14.5px;color:var(--text-primary);" />
       <span class="chip">ESC</span>
     </div>
     <ul id="palette-list" style="list-style:none;margin:0;padding:10px;max-height:54vh;overflow-y:auto;"></ul>
@@ -110,13 +110,34 @@
 
   <dialog id="settings-dialog" class="modal" aria-labelledby="settings-title">
     <div class="modal-head">
-      <h1 id="settings-title">Impostazioni e Aspetto</h1>
-      <button type="button" class="icon-btn" data-close-dialog="settings-dialog" aria-label="Chiudi">×</button>
+      <h1 id="settings-title">Settings &amp; Appearance</h1>
+      <button type="button" class="icon-btn" data-close-dialog="settings-dialog" aria-label="Close">×</button>
     </div>
     <div class="modal-body" id="settings-body"></div>
     <div class="modal-foot">
-      <button type="button" class="btn-primary sm" data-close-dialog="settings-dialog">Fatto</button>
+      <button type="button" id="settings-done-btn" class="btn-primary sm" data-close-dialog="settings-dialog">Done</button>
     </div>
+  </dialog>
+
+  <!-- Unified Styled Form Modal (Create To-do List, Edit Task, Rename File, etc.) -->
+  <dialog id="action-dialog" class="modal modal-compact" aria-labelledby="action-dialog-title">
+    <form id="action-dialog-form" method="dialog" style="display:flex;flex-direction:column;min-height:0;flex:1;">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+          <div id="action-dialog-icon" class="modal-badge"></div>
+          <div style="min-width:0;">
+            <h1 id="action-dialog-title">Action</h1>
+            <p id="action-dialog-sub" class="modal-sub hidden"></p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog="action-dialog" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="action-dialog-body"></div>
+      <div class="modal-foot">
+        <button type="button" id="action-dialog-cancel" class="btn-outline sm" data-close-dialog="action-dialog">Cancel</button>
+        <button type="submit" id="action-dialog-submit" class="btn-primary sm">Confirm</button>
+      </div>
+    </form>
   </dialog>
 
   <div id="toast-host" class="toast-host" aria-live="polite"></div>

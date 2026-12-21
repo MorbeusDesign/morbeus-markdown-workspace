@@ -85,15 +85,21 @@ class PdfExporter(QObject):
             if show_header
             else ""
         )
+        lang = str(options.get("language") or "en")
+        footer_offline = {
+            "en": "Offline local export",
+            "de": "Lokaler Offline-Export",
+            "it": "Esportazione locale offline",
+        }.get(lang, "Offline local export")
         footer_html = (
             f'<div class="pdf-ftr"><span>{html.escape(footer_text)}</span>'
-            f"<span>Esportazione locale offline</span></div>"
+            f"<span>{footer_offline}</span></div>"
             if show_footer
             else ""
         )
 
         full_html = f"""<!doctype html>
-<html lang="it">
+<html lang="{html.escape(lang)}">
 <head>
 <meta charset="UTF-8" />
 <title>{html.escape(title)}</title>
