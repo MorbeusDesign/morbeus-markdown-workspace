@@ -88,6 +88,10 @@ svg { display: block; flex: none; }
   display: block;
 }
 
+#topbar-brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand-btn { min-width: 0; flex: 0 1 auto; }
+.brand-logo { flex: none; }
+
 /* Calm Segmented Tabs with generous internal breathing room */
 .segmented {
   display: inline-flex;
@@ -260,6 +264,13 @@ svg { display: block; flex: none; }
   color: var(--accent-soft-text);
   font-weight: 600;
 }
+.tree-row { display: flex; align-items: center; gap: 2px; }
+.tree-row .tree-btn { flex: 1; min-width: 0; }
+.tree-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border: none; border-radius: 6px; background: transparent; color: var(--text-muted);
+}
+.tree-x:hover { background: var(--bg-subtle); color: var(--text-primary); }
 .tree-btn.archived { opacity: 0.72; font-style: italic; }
 .tree-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -314,8 +325,8 @@ svg { display: block; flex: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -331,13 +342,13 @@ svg { display: block; flex: none; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  height: 58px;
-  padding: 0 24px;
+  gap: 8px 16px;
+  min-height: 58px;
+  padding: 11px 24px;
   background: var(--bg-canvas);
   border-bottom: 1px solid var(--border-subtle);
   flex: none;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   overflow: visible;
 }
 
@@ -345,8 +356,9 @@ svg { display: block; flex: none; }
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: nowrap;
-  flex: none;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .editor-toolbar .icon-btn {
@@ -531,7 +543,7 @@ svg { display: block; flex: none; }
 }
 .outline-item:hover { background: var(--bg-subtle); color: var(--text-primary); }
 
-/* FIXED VERTICAL LINE GUTTER (white-space: pre + fixed 52px width!) */
+/* LINE GUTTER: font, line height and top padding must match .md-textarea */
 .editor-scroll-wrap {
   flex: 1;
   min-height: 0;
@@ -540,20 +552,23 @@ svg { display: block; flex: none; }
 }
 
 .line-gutter {
-  flex: 0 0 52px;
-  width: 52px;
-  padding: 32px 12px 160px 8px;
+  flex: 0 0 auto;
+  min-width: 52px;
+  padding: 36px 12px 400px 8px;
   background: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: calc(15px * var(--editor-zoom));
+  font-size: calc(15.5px * var(--editor-zoom));
   line-height: 1.75;
   text-align: right;
   white-space: pre;
   user-select: none;
   overflow: hidden;
 }
+
+.line-gutter > div { overflow: hidden; }
+.wrap-mark { display: block; height: 1.75em; opacity: 0.65; }
 
 .editor-column {
   flex: 1 1 0;
@@ -579,6 +594,7 @@ svg { display: block; flex: none; }
   tab-size: 2;
   white-space: pre-wrap;
   word-wrap: break-word;
+  overflow-anchor: none; /* the editor restores the reading position itself */
 }
 
 .width-reading .md-textarea { max-width: 760px; }
@@ -587,6 +603,7 @@ svg { display: block; flex: none; }
 
 /* Preview Canvas — Publication Grade, Generous Whitespace, Full Width */
 .preview-scroll {
+  container: preview / inline-size;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -628,9 +645,10 @@ svg { display: block; flex: none; }
 .editorial-doc ul, .editorial-doc ol { margin: 0 0 1.15em; padding-left: 1.5em; }
 .editorial-doc li { margin-bottom: 0.4em; }
 .editorial-doc ul.contains-task-list { list-style: none; padding-left: 0.15em; }
-.editorial-doc li.task-list-item { display: flex; align-items: baseline; gap: 0.65em; }
+.editorial-doc li.task-list-item { padding-left: 1.65em; }
 .editorial-doc li.task-list-item input[type="checkbox"] {
-  width: 1em; height: 1em; accent-color: var(--accent); cursor: pointer;
+  width: 1em; height: 1em; margin: 0 0.4em 0 -1.65em; vertical-align: -0.12em;
+  accent-color: var(--accent); cursor: pointer;
 }
 
 .editorial-doc blockquote {
@@ -710,6 +728,12 @@ svg { display: block; flex: none; }
 .editorial-doc th { background: var(--bg-subtle); color: var(--text-primary); font-weight: 600; }
 .editorial-doc hr { border: none; border-top: 1px solid var(--border-subtle); margin: 2em 0; }
 .editorial-doc img { max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border-subtle); }
+
+.editorial-doc .math.block { overflow-x: auto; overflow-y: hidden; text-align: center; margin: 1.2em 0; }
+.editorial-doc .img-placeholder {
+  display: inline-block; padding: 0.35em 0.8em; border: 1px dashed var(--border-default); border-radius: 8px;
+  color: var(--text-secondary); font-size: 0.85em;
+}
 
 /* Pygments Syntax */
 .tok-k, .tok-kd, .tok-kn, .tok-kr, .tok-kt, .tok-nt { color: var(--code-kw); font-weight: 600; }
@@ -900,3 +924,42 @@ dialog.modal::backdrop { background: var(--bg-overlay); backdrop-filter: blur(6p
 }
 
 .hidden { display: none !important; }
+
+/* Responsive rules stay last so they win over the base styles. */
+/* The topbar never pushes its controls off-screen: labels give way before buttons do. */
+@media (max-width: 1500px) {
+  .topbar { gap: 12px; padding: 12px 18px; }
+  .topbar .seg-btn { padding: 7px 10px; }
+  .topbar #topbar-brand-name { max-width: 245px; }
+}
+@media (max-width: 1420px) {
+  .topbar #topbar-brand-name { max-width: 170px; }
+}
+@media (max-width: 1300px) {
+  .topbar #topbar-brand-name { display: none; }
+  .topbar .brand-btn { padding-right: 6px; }
+  .topbar #btn-palette span { display: none; }
+}
+@media (max-width: 1140px) {
+  .topbar { gap: 6px; padding: 12px 10px; }
+  .topbar .topbar-group { gap: 3px; }
+  .topbar .segmented { gap: 1px; padding: 3px; }
+  .topbar .seg-btn { padding: 7px 6px; font-size: 12.5px; }
+  .topbar .icon-btn { padding: 0 6px; }
+  .body-grid { grid-template-columns: 240px minmax(0, 1fr); }
+  .editor-toolbar { padding: 11px 14px; }
+}
+@media (max-width: 960px) {
+  .shell { grid-template-rows: auto minmax(0, 1fr) 38px; }
+  .shell.focus-mode { grid-template-rows: auto minmax(0, 1fr) 0; }
+  .topbar { flex-wrap: wrap; justify-content: center; }
+}
+
+/* The preview adapts to its own width: split position and outline can make it narrow on any screen. */
+@container preview (max-width: 520px) {
+  .editorial-doc { padding-inline: 0; margin-inline: -28px; width: auto; }
+  .editorial-doc h1 { font-size: 1.55em; }
+  .editorial-doc h2 { font-size: 1.32em; }
+  .editorial-doc h3 { font-size: 1.15em; }
+  .editorial-doc table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
+}

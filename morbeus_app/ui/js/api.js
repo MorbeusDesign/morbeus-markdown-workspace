@@ -6,7 +6,7 @@ window.MorbeusAPI = (function () {
     if (bridgePromise) return bridgePromise;
     bridgePromise = new Promise((resolve, reject) => {
       if (typeof QWebChannel === 'undefined' || !window.qt || !window.qt.webChannelTransport) {
-        reject(new Error('Qt WebChannel non disponibile.'));
+        reject(new Error('Qt WebChannel is not available.'));
         return;
       }
       new QWebChannel(window.qt.webChannelTransport, (channel) => {
@@ -27,7 +27,7 @@ window.MorbeusAPI = (function () {
     });
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!parsed || parsed.ok === false) {
-      throw new Error((parsed && parsed.error) || `Errore IPC su ${method}`);
+      throw new Error((parsed && parsed.error) || `IPC error: ${method}`);
     }
     return parsed.data;
   }
@@ -51,13 +51,21 @@ window.MorbeusAPI = (function () {
     searchDocuments: (q) => call('searchDocuments', q),
 
     readFile: (fp) => call('readFile', fp),
-    writeFile: (fp, content, reason = '') => call('writeFile', fp, content, reason),
+    writeFile: (fp, content, reason = '', expectedHash = '') => call('writeFile', fp, content, reason, expectedHash),
+    checkDisk: (fp, hash) => call('checkDisk', fp, hash),
+    resolveLink: (basePath, href) => call('resolveLink', basePath, href),
+    acknowledgeClose: () => call('acknowledgeClose'),
+    approveClose: () => call('approveClose'),
     createMarkdownFile: (dir, name, content = '') => call('createMarkdownFile', dir, name, content),
     createFolder: (parentDir, name) => call('createFolder', parentDir, name),
     renamePath: (oldPath, newName) => call('renamePath', oldPath, newName),
     moveFile: (src, destDir) => call('moveFile', src, destDir),
     archiveFile: (wsId, fp) => call('archiveFile', wsId, fp),
     restoreArchivedFile: (wsId, fp) => call('restoreArchivedFile', wsId, fp),
+    pickAndOpenFiles: () => call('pickAndOpenFiles'),
+    unlinkFile: (fp) => call('unlinkFile', fp),
+    trashFile: (fp) => call('trashFile', fp),
+    showHiddenFiles: (wsId) => call('showHiddenFiles', wsId),
     pickAndImportFiles: (dir) => call('pickAndImportFiles', dir),
 
     renderMarkdown: (content, fp = '') => call('renderMarkdown', content, fp),

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: qrc:; style-src file: 'unsafe-inline'; img-src file: data: blob:; font-src file: data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <title>Morbeus Markdown Workspace</title>
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./assets/vendor/katex.min.css" />
@@ -63,10 +64,10 @@
           <div style="display:flex;gap:8px;">
             <button type="button" id="btn-new-file" class="btn-primary sm" style="flex:1;"></button>
             <button type="button" id="btn-new-folder" class="icon-btn bordered" title="New folder" aria-label="New folder"></button>
-            <button type="button" id="btn-import-files" class="icon-btn bordered" title="Import .md / .txt" aria-label="Import files"></button>
+            <button type="button" id="btn-import-files" class="icon-btn bordered" title="Open .md / .txt files" aria-label="Open files"></button>
           </div>
           <form id="sidebar-inline-form" class="hidden" style="margin-top:12px;display:grid;gap:8px;">
-            <input id="sidebar-inline-input" class="input" type="text" placeholder="document-name.md" />
+            <input id="sidebar-inline-input" class="input" type="text" placeholder="document-name.md" aria-label="Name" />
             <div style="display:flex;gap:8px;">
               <button type="submit" id="sidebar-inline-submit" class="btn-primary sm" style="flex:1;">Create</button>
               <button type="button" id="sidebar-inline-cancel" class="btn-outline sm">Cancel</button>
@@ -102,7 +103,7 @@
   <dialog id="palette-dialog" class="modal" style="margin-top:9vh;" aria-label="Command Palette">
     <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;background:var(--bg-subtle);border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);">
       <span style="color:var(--accent);font-weight:700;">&gt;</span>
-      <input id="palette-input" type="text" placeholder="search commands, .md files, headings, or theme…" style="flex:1;border:none;background:transparent;outline:none;font-family:var(--font-mono);font-size:14.5px;color:var(--text-primary);" />
+      <input id="palette-input" type="text" aria-label="Command Palette" placeholder="search commands, .md files, headings, or theme…" style="flex:1;border:none;background:transparent;outline:none;font-family:var(--font-mono);font-size:14.5px;color:var(--text-primary);" />
       <span class="chip">ESC</span>
     </div>
     <ul id="palette-list" style="list-style:none;margin:0;padding:10px;max-height:54vh;overflow-y:auto;"></ul>
@@ -143,7 +144,6 @@
   <div id="toast-host" class="toast-host" aria-live="polite"></div>
 
   <script src="./assets/vendor/katex.min.js" defer></script>
-  <script src="./assets/vendor/auto-render.min.js" defer></script>
   <script src="./assets/vendor/mermaid.min.js" defer></script>
   <script src="./js/i18n.js" defer></script>
   <script src="./js/icons.js" defer></script>

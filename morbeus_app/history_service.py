@@ -3,6 +3,7 @@ from __future__ import annotations
 import difflib
 import json
 import secrets
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -28,8 +29,31 @@ class HistoryService:
         root = self.meta.get_history_root(ws_root)
         key = sha256_text(str(Path(file_path).resolve()).lower())[:24]
         bucket = root / key
+        if not bucket.exists():
+            # The storage location is a user setting: bring existing history along when it changes.
+            candidates = [self.meta.meta_dir / "history" / key]
+            if ws_root:
+                candidates.append(Path(ws_root) / ".morbeus" / "history" / key)
+            for old in candidates:
+                if old != bucket and old.exists():
+                    root.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(old), str(bucket))
+                    break
         bucket.mkdir(parents=True, exist_ok=True)
         return bucket
+
+    def rename(self, old_path: str, new_path: str) -> None:
+        """Keep the version history attached to a document that was renamed or moved."""
+        old_bucket, new_bucket = self._bucket_dir(old_path), self._bucket_dir(new_path)
+        if old_bucket == new_bucket:
+            return
+        merged = self._read_index(new_bucket) + self._read_index(old_bucket)
+        merged.sort(key=lambda e: e.get("createdAt", ""), reverse=True)
+        for snap in old_bucket.glob("*.md"):
+            shutil.move(str(snap), str(new_bucket / snap.name))
+        if merged:
+            atomic_write_text(new_bucket / "index.json", json.dumps(merged, indent=2, ensure_ascii=False))
+        shutil.rmtree(old_bucket, ignore_errors=True)
 
     def _read_index(self, bucket: Path) -> list[dict[str, Any]]:
         idx = bucket / "index.json"

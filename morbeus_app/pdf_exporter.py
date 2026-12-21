@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import base64
 import html
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QMarginsF, QObject, QUrl
 from PySide6.QtGui import QPageLayout, QPageSize
-from PySide6.QtWebEngineCore import QWebEnginePage
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+
+from .offline import OfflineRequestInterceptor
 
 
 def _font_data_uri(font_path: Path) -> str | None:
@@ -46,8 +50,16 @@ FONT_MAP = {
 class PdfExporter(QObject):
     """Offline high-fidelity PDF generator using Qt6 Chromium WebEngine printToPdf."""
 
-    def __init__(self, fonts_dir: Path, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        fonts_dir: Path,
+        parent: QObject | None = None,
+        trusted_hosts: Callable[[], set[str]] | None = None,
+    ) -> None:
         super().__init__(parent)
+        self._interceptor = OfflineRequestInterceptor(self, trusted_hosts)
+        self._profile = QWebEngineProfile(self)  # off-the-record: nothing is written to disk
+        self._profile.setUrlRequestInterceptor(self._interceptor)
         self.fonts_dir = fonts_dir
         self._active_pages: list[QWebEnginePage] = []
 
@@ -78,6 +90,15 @@ class PdfExporter(QObject):
         accent = "#5EEAD4" if is_dark else "#0F766E"
 
         font_css = _build_embedded_fonts(self.fonts_dir)
+        katex_css = QUrl.fromLocalFile(str((self.fonts_dir.parent / "vendor" / "katex.min.css").resolve())).toString()
+        syntax = (
+            {"kw": "#5EEAD4", "str": "#86EFAC", "num": "#7DD3FC", "fn": "#FDE68A", "cm": "#B0C0D6"}
+            if is_dark
+            else {"kw": "#0F766E", "str": "#166534", "num": "#0369A1", "fn": "#7C2D12", "cm": "#475569"}
+        )
+        warn = ("#3D2807", "#FDE68A") if is_dark else ("#FEF3C7", "#92400E")
+        err = ("#45101F", "#FECDD3") if is_dark else ("#FFE4E6", "#9F1239")
+        tip = ("#0D3326", "#86EFAC") if is_dark else ("#DCFCE7", "#166534")
 
         header_html = (
             f'<div class="pdf-hdr"><span>{html.escape(header_text)}</span>'
@@ -103,6 +124,7 @@ class PdfExporter(QObject):
 <head>
 <meta charset="UTF-8" />
 <title>{html.escape(title)}</title>
+<link rel="stylesheet" href="{katex_css}" />
 <style>
 {font_css}
 * {{ box-sizing: border-box; }}
@@ -153,6 +175,21 @@ code {{
   background: {code_bg}; color: {heading}; padding: 0.1em 0.35em; border-radius: 4px;
 }}
 pre code {{ background: transparent; padding: 0; font-size: inherit; }}
+.tok-k, .tok-kc, .tok-kd, .tok-kn, .tok-kr, .tok-kt, .tok-nt {{ color: {syntax["kw"]}; font-weight: 600; }}
+.tok-s, .tok-s1, .tok-s2, .tok-sb, .tok-sd, .tok-se, .tok-si {{ color: {syntax["str"]}; }}
+.tok-m, .tok-mi, .tok-mf, .tok-mh, .tok-nb, .tok-bp {{ color: {syntax["num"]}; }}
+.tok-nf, .tok-nc, .tok-nd, .tok-na {{ color: {syntax["fn"]}; }}
+.tok-c, .tok-c1, .tok-cm, .tok-cp {{ color: {syntax["cm"]}; font-style: italic; }}
+blockquote.callout {{ font-style: normal; background: {code_bg}; padding: 0.7em 1.15em; }}
+.callout-title {{ font-family: "JetBrains Mono", Consolas, monospace; font-size: 8pt; font-weight: 700; text-transform: uppercase; color: {accent}; margin-bottom: 0.3em; }}
+blockquote p:last-child {{ margin-bottom: 0; }}
+blockquote.callout-warning, .callout-warning .callout-title {{ background: {warn[0]}; color: {warn[1]}; border-color: {warn[1]}; }}
+blockquote.callout-caution, .callout-caution .callout-title {{ background: {err[0]}; color: {err[1]}; border-color: {err[1]}; }}
+blockquote.callout-tip, .callout-tip .callout-title {{ background: {tip[0]}; color: {tip[1]}; border-color: {tip[1]}; }}
+.mermaid-wrap {{ margin: 1.2em 0; text-align: center; break-inside: avoid; page-break-inside: avoid; }}
+.mermaid-wrap svg {{ max-width: 100%; height: auto; }}
+.math.block {{ margin: 1.1em 0; text-align: center; break-inside: avoid; }}
+.img-placeholder {{ color: {meta}; font-size: 9pt; font-style: italic; }}
 table {{
   width: 100%; border-collapse: collapse; margin: 1.2em 0; font-size: 9.8pt;
   break-inside: avoid; page-break-inside: avoid;
@@ -188,8 +225,16 @@ ul.contains-task-list, ul.todo-print-list {{ list-style: none; padding-left: 0; 
 </body>
 </html>"""
 
-        page = QWebEnginePage(self)
+        page = QWebEnginePage(self._profile, self)
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         self._active_pages.append(page)
+
+        # A real file, because setHtml() refuses documents above 2 MB and cannot load local images.
+        fd, tmp_name = tempfile.mkstemp(prefix="morbeus-pdf-", suffix=".html")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(full_html)
 
         layout = QPageLayout(
             QPageSize(QPageSize.PageSizeId.A4),
@@ -202,18 +247,19 @@ ul.contains-task-list, ul.todo-print-list {{ list-style: none; padding-left: 0; 
             if page in self._active_pages:
                 self._active_pages.remove(page)
             page.deleteLater()
+            Path(tmp_name).unlink(missing_ok=True)
 
         def _on_pdf_finished(path: str, success: bool) -> None:
             _cleanup()
-            on_done(success, path)
+            on_done(success, path if success else f"could not write {path}")
 
         def _on_load_finished(ok: bool) -> None:
             if not ok:
                 _cleanup()
-                on_done(False, "Caricamento pagina PDF fallito.")
+                on_done(False, "PDF page could not be loaded")
                 return
             page.pdfPrintingFinished.connect(_on_pdf_finished)
             page.printToPdf(out_path, layout)
 
         page.loadFinished.connect(_on_load_finished)
-        page.setHtml(full_html, QUrl("about:blank"))
+        page.load(QUrl.fromLocalFile(tmp_name))

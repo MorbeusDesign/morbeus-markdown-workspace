@@ -21,7 +21,13 @@ To guarantee 100% offline operation with zero CDN calls, this repository bundles
 | Library | License | Upstream |
 | :--- | :--- | :--- |
 | **Mermaid** (`mermaid.min.js`) | MIT License | https://github.com/mermaid-js/mermaid |
-| **KaTeX** (`katex.min.js`, `katex.min.css`, `auto-render.min.js`, `KaTeX_*.woff2`) | MIT License | https://github.com/KaTeX/KaTeX |
+| **KaTeX** (`katex.min.js`, `katex.min.css`, `KaTeX_*.woff2`) | MIT License | https://github.com/KaTeX/KaTeX |
+
+---
+
+Mermaid 11.17.2: Copyright (c) 2014 - 2022 Knut Sveidqvist. KaTeX 0.16.21: Copyright (c) 2013-2020 Khan Academy and other contributors.
+
+Full license texts: [licenses/OFL-1.1.txt](licenses/OFL-1.1.txt) (fonts) and [licenses/MIT.txt](licenses/MIT.txt) (Mermaid, KaTeX).
 
 ---
 
@@ -32,7 +38,7 @@ To guarantee 100% offline operation with zero CDN calls, this repository bundles
 | **PySide6** / **Qt 6** | LGPL-3.0-only | Dynamically linked. Packaged desktop releases use `--onedir` layout so Qt shared libraries remain replaceable in accordance with LGPLv3. |
 | **watchdog** | Apache-2.0 | Local filesystem watcher |
 | **markdown-it-py** | MIT | CommonMark / GFM parser |
-| **mdit-py-plugins** | MIT | Task lists, footnotes, frontmatter |
+| **mdit-py-plugins** | MIT | Task lists, footnotes, frontmatter, math |
 | **linkify-it-py** | MIT | Auto-link detection |
 | **Pygments** | BSD-2-Clause | Offline syntax highlighting |
 | **PyYAML** | MIT | YAML frontmatter parsing |

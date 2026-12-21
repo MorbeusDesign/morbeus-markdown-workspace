@@ -42,11 +42,12 @@
     documents: [],
     favorites: [],
     recentFiles: [],
+    looseFiles: [],
+    hiddenFiles: new Set(),
     appDataPath: '',
     pythonVersion: 'Python',
     openTabs: [],
     activePath: null,
-    conflict: null,
     cursor: { line: 1, col: 1 },
     pendingJumpLine: null,
     collapsedFolders: {},
@@ -54,7 +55,7 @@
     scratchCounter: 1,
   };
 
-  let autosaveTimer = null;
+  let refreshTimer = null;
 
   const app = {
     state,
@@ -75,6 +76,15 @@
       el.innerHTML = `<span class="chip-dot" style="background:var(--accent);"></span><span>${esc(text)}</span>`;
       host.appendChild(el);
       setTimeout(() => el.remove(), 3200);
+    },
+
+    /** Yes/No question in the app's own dialog. Resolves to false when dismissed. */
+    confirm({ title, text, okLabel }) {
+      return new Promise((resolve) => {
+        const dlg = document.getElementById('action-dialog');
+        dlg.addEventListener('close', () => setTimeout(() => resolve(false), 0), { once: true });
+        this.openFormModal({ title, subtitle: text, iconHtml: Icons.callout(), submitLabel: okLabel, onSubmit: () => resolve(true) });
+      });
     },
 
     /**
@@ -157,11 +167,12 @@
       });
 
       if (!dlg.open) dlg.showModal();
-      const firstInput = bodyEl.querySelector('input, textarea, select');
+      bodyEl.classList.toggle('hidden', fields.length === 0);
+      const firstInput = bodyEl.querySelector('input, textarea, select') || cancelBtn;
       if (firstInput) {
         setTimeout(() => {
           firstInput.focus();
-          if (firstInput.select && fields[0] && fields[0].selectAll) firstInput.select();
+          if (fields[0] && fields[0].selectAll && firstInput.select) firstInput.select();
         }, 0);
       }
     },
@@ -210,7 +221,7 @@
       setTip('btn-brand-home', 'tipBrand');
       setTip('btn-refresh', 'tipRefresh');
       setTip('btn-new-folder', 'newFolder');
-      setTip('btn-import-files', 'importFiles');
+      setTip('btn-import-files', 'openFiles');
       setTip('btn-copy-path', 'tipCopyPath');
       setTip('btn-settings', 'tipSettings');
 
@@ -330,8 +341,8 @@
         path: `__scratchpad_${state.scratchCounter}__`,
         name: t('draftFileName', { n: state.scratchCounter }),
         content: initial,
-        savedContent: '',
-        dirty: true,
+        savedContent: initial,
+        dirty: false,
         isScratchpad: true,
         rendered: res.rendered,
         frontmatter: res.frontmatter,
@@ -354,6 +365,8 @@
       state.documents = data.documents;
       state.favorites = data.favorites;
       state.recentFiles = data.recentFiles;
+      state.looseFiles = data.looseFiles;
+      state.hiddenFiles = new Set(data.hiddenFiles.map((f) => f.toLowerCase()));
       state.appDataPath = data.appDataPath;
       state.pythonVersion = data.pythonVersion || 'Python';
 
@@ -383,13 +396,27 @@
               ${collapsed ? '' : renderBranch(n.children || [], depth + 1)}
             </div>`;
           }
+          if (state.hiddenFiles.has(n.path.toLowerCase())) return '';
           const active = state.activePath && state.activePath.toLowerCase() === n.path.toLowerCase();
-          return `<button type="button" class="tree-btn ${active ? 'active' : ''} ${n.isArchived ? 'archived' : ''}" data-file="${esc(n.path)}" style="padding-left:${24 + depth * 14}px;" title="${esc(n.relativePath)}">
+          return `<div class="tree-row"><button type="button" class="tree-btn ${active ? 'active' : ''} ${n.isArchived ? 'archived' : ''}" data-file="${esc(n.path)}" style="padding-left:${24 + depth * 14}px;" title="${esc(n.relativePath)}">
             ${Icons.file()}<span class="tree-label">${esc(n.name)}</span>
-          </button>`;
+          </button><button type="button" class="tree-x" data-file-remove="${esc(n.path)}" title="${t('removeFileTitle')}: ${esc(n.name)}">${Icons.close()}</button></div>`;
         }).join('');
 
-      wsHost.innerHTML = `
+      const loose = state.looseFiles.length ? `
+        <div class="sidebar-label"><span>${t('looseFiles')} (${state.looseFiles.length})</span></div>
+        <div style="margin-bottom:16px;">${state.looseFiles.map((f) => {
+          const active = state.activePath && state.activePath.toLowerCase() === f.path.toLowerCase();
+          return `<div class="tree-row"><button type="button" class="tree-btn ${active ? 'active' : ''} ${f.exists ? '' : 'archived'}" data-file="${esc(f.path)}" title="${esc(f.path)}">
+            ${Icons.file()}<span class="tree-label">${esc(f.name)}</span>
+          </button><button type="button" class="tree-x" data-loose-unlink="${esc(f.path)}" title="${t('unlinkFile')}: ${esc(f.name)}">${Icons.close()}</button></div>`;
+        }).join('')}</div>` : '';
+      const hiddenIn = (ws) => {
+        const root = ws.path.toLowerCase().replace(/[\\/]+$/, '');
+        return Array.from(state.hiddenFiles).filter((f) => f.startsWith(root) && /[\\/]/.test(f[root.length])).length;
+      };
+
+      wsHost.innerHTML = `${loose}
         <div class="sidebar-label">
           <span>${t('localFolders')} (${state.workspaces.length})</span>
           <button type="button" id="sb-add-ws" class="icon-btn" style="height:26px;min-width:26px;padding:0;" title="${t('connectFolder')}">${Icons.plus()}</button>
@@ -404,14 +431,15 @@
               const nodes = state.trees[ws.id] || [];
               return `<div style="margin-bottom:12px;">
                 <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;background:${active ? 'var(--bg-subtle)' : 'transparent'};">
-                  <button type="button" data-ws-select="${esc(ws.id)}" style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:none;background:transparent;padding:0;text-align:left;color:var(--text-primary);font-weight:600;font-size:14px;">
+                  <button type="button" data-ws-select="${esc(ws.id)}" style="flex:1;min-width:0;min-height:24px;display:flex;align-items:center;gap:8px;border:none;background:transparent;padding:0;text-align:left;color:var(--text-primary);font-weight:600;font-size:14px;">
                     <span class="chip-dot" style="background:${ws.exists ? 'var(--status-ok-dot)' : 'var(--status-err-dot)'};"></span>
                     <span class="tree-label">${esc(ws.name)}</span>
                   </button>
-                  ${!ws.exists ? `<button type="button" data-ws-relink="${esc(ws.id)}" class="icon-btn" style="height:24px;min-width:24px;padding:0;">${Icons.link()}</button>` : ''}
-                  <button type="button" data-ws-unlink="${esc(ws.id)}" class="icon-btn" style="height:24px;min-width:24px;padding:0;">${Icons.close()}</button>
+                  ${!ws.exists ? `<button type="button" data-ws-relink="${esc(ws.id)}" title="${t('tipRelink')}" class="icon-btn" style="height:24px;min-width:24px;padding:0;">${Icons.link()}</button>` : ''}
+                  <button type="button" data-ws-unlink="${esc(ws.id)}" title="${t('tipUnlink')}" class="icon-btn" style="height:24px;min-width:24px;padding:0;">${Icons.close()}</button>
                 </div>
                 ${ws.exists ? (nodes.length ? renderBranch(nodes, 0) : `<div style="padding:6px 14px;font-size:13px;color:var(--text-muted);">${t('noMdFiles')}</div>`) : ''}
+                ${ws.exists && hiddenIn(ws) ? `<button type="button" class="tree-btn" data-show-hidden="${esc(ws.id)}" style="padding-left:24px;font-size:13px;color:var(--text-muted);">${t('showHidden', { n: hiddenIn(ws) })}</button>` : ''}
               </div>`;
             }).join('')}`;
 
@@ -423,6 +451,15 @@
       wsHost.querySelectorAll('[data-ws-relink]').forEach((b) => { b.onclick = async () => { await MorbeusAPI.relinkWorkspace(b.dataset.wsRelink); await this.refreshBootstrap(); }; });
       wsHost.querySelectorAll('[data-ws-unlink]').forEach((b) => { b.onclick = async () => { await MorbeusAPI.removeWorkspace(b.dataset.wsUnlink); await this.refreshBootstrap(); this.toast(t('toastFolderDisconnected')); }; });
       wsHost.querySelectorAll('[data-folder]').forEach((b) => { b.onclick = () => { state.collapsedFolders[b.dataset.folder] = !(state.collapsedFolders[b.dataset.folder] ?? false); this.renderSidebar(); }; });
+      wsHost.querySelectorAll('[data-file-remove]').forEach((b) => { b.onclick = () => this.askRemoveFile(b.dataset.fileRemove); });
+      wsHost.querySelectorAll('[data-loose-unlink]').forEach((b) => {
+        b.onclick = async () => {
+          const path = b.dataset.looseUnlink;
+          await this.removeFromSidebar(path, () => MorbeusAPI.unlinkFile(path));
+          if (!this.findTab(path)) this.toast(t('toastFileUnlinked'));
+        };
+      });
+      wsHost.querySelectorAll('[data-show-hidden]').forEach((b) => { b.onclick = async () => { await MorbeusAPI.showHiddenFiles(b.dataset.showHidden); await this.refreshBootstrap(); }; });
       wsHost.querySelectorAll('[data-file]').forEach((b) => { b.onclick = () => this.openFile(b.dataset.file); });
 
       if (state.favorites.length > 0) {
@@ -452,8 +489,8 @@
 
       if (doc) {
         saveEl.classList.remove('hidden');
-        saveEl.className = `chip ${state.conflict ? 'warn' : doc.isScratchpad ? 'accent' : doc.dirty ? 'warn' : 'ok'}`;
-        saveEl.innerHTML = `<span class="chip-dot"></span>${state.conflict ? t('conflict') : doc.isScratchpad ? t('draft') : doc.dirty ? t('modified') : t('saved')}`;
+        saveEl.className = `chip ${doc.conflict ? 'warn' : doc.isScratchpad ? 'accent' : doc.dirty ? 'warn' : 'ok'}`;
+        saveEl.innerHTML = `<span class="chip-dot"></span>${doc.conflict ? t('conflict') : doc.isScratchpad ? t('draft') : doc.dirty ? t('modified') : t('saved')}`;
         if (!doc.isScratchpad) {
           pathWrap.classList.remove('hidden');
           pathText.textContent = doc.path;
@@ -470,28 +507,30 @@
       }
     },
 
-    async openFile(filePath) {
-      const existing = state.openTabs.find((tab) => tab.path.toLowerCase() === filePath.toLowerCase());
+    findTab(filePath) {
+      const low = String(filePath || '').toLowerCase();
+      return state.openTabs.find((tab) => tab.path.toLowerCase() === low) || null;
+    },
+
+    async openFile(filePath, { quiet = false } = {}) {
+      const existing = this.findTab(filePath);
       if (existing) {
-        state.activePath = existing.path;
-        state.view = 'editor';
-        this.applyVisualSettings();
-        this.renderSidebar();
-        this.renderCurrentView();
-        this.updateStatusbar();
-        return;
+        this.switchTab(existing.path);
+        return true;
       }
       try {
         const data = await MorbeusAPI.readFile(filePath);
-        const tab = { ...data, savedContent: data.content, dirty: false, isScratchpad: false };
-        state.openTabs.push(tab);
-        state.activePath = tab.path;
-        state.conflict = null;
+        if (!this.findTab(data.path)) {
+          state.openTabs.push({ ...data, savedContent: data.content, dirty: false, isScratchpad: false });
+        }
+        state.activePath = this.findTab(data.path).path;
         state.view = 'editor';
         await this.refreshBootstrap();
         this.renderCurrentView();
+        return true;
       } catch (err) {
-        this.toast(t('toastOpenError', { err: err.message }));
+        if (!quiet) this.toast(t('toastOpenError', { err: err.message }));
+        return false;
       }
     },
 
@@ -502,14 +541,23 @@
       this.renderSidebar();
       this.renderCurrentView();
       this.updateStatusbar();
+      this.checkDocOnDisk(this.activeDoc());
     },
 
-    closeTab(filePath) {
-      const idx = state.openTabs.findIndex((tab) => tab.path.toLowerCase() === filePath.toLowerCase());
+    async closeTab(filePath) {
+      const doc = this.findTab(filePath);
+      if (!doc) return;
+      if (doc.dirty && !doc.isScratchpad && !doc.conflict && state.settings.autosaveEnabled) await this.saveDoc(doc, 'save');
+      if (doc.dirty) {
+        const discard = await this.confirm({ title: t('unsavedTitle'), text: t('unsavedText', { names: doc.name }), okLabel: t('discard') });
+        if (!discard) return;
+      }
+      clearTimeout(doc.autosaveTimer);
+      const idx = state.openTabs.indexOf(doc);
       if (idx < 0) return;
       state.openTabs.splice(idx, 1);
       if (state.openTabs.length === 0) {
-        this.ensureScratchpadOpen();
+        await this.ensureScratchpadOpen();
         return;
       }
       if (state.activePath && state.activePath.toLowerCase() === filePath.toLowerCase()) {
@@ -523,35 +571,76 @@
     },
 
     replaceDocFromDisk(data) {
-      const tab = state.openTabs.find((x) => x.path.toLowerCase() === data.path.toLowerCase());
-      if (tab) Object.assign(tab, data, { savedContent: data.content, dirty: false, isScratchpad: false });
-      state.conflict = null;
+      const tab = this.findTab(data.path);
+      if (tab) {
+        clearTimeout(tab.autosaveTimer);
+        Object.assign(tab, data, { savedContent: data.content, dirty: false, isScratchpad: false, conflict: null });
+      }
       this.updateStatusbar();
     },
 
-    updateDraftContent(nextText) {
-      const doc = this.activeDoc();
+    updateDraftContent(nextText, doc = this.activeDoc()) {
       if (!doc) return;
       doc.content = nextText;
       doc.dirty = nextText !== doc.savedContent;
       this.updateStatusbar();
+      this.scheduleAutosave(doc);
+    },
 
-      clearTimeout(autosaveTimer);
-      if (!doc.isScratchpad && state.settings.autosaveEnabled && !state.conflict) {
-        autosaveTimer = setTimeout(() => {
-          if (doc.dirty && !state.conflict) this.saveActiveDocument('autosave');
-        }, state.settings.autosaveDelayMs || 1000);
-      }
+    /** Replace a document's text from outside the textarea (YAML inspector, TXT insert…). */
+    async setDocContent(doc, nextText) {
+      this.updateDraftContent(nextText, doc);
+      const res = await MorbeusAPI.renderMarkdown(nextText, doc.isScratchpad ? '' : doc.path);
+      doc.rendered = res.rendered;
+      doc.frontmatter = res.frontmatter;
+      doc.issues = res.issues;
+    },
+
+    scheduleAutosave(doc) {
+      clearTimeout(doc.autosaveTimer);
+      if (doc.isScratchpad || !doc.dirty || doc.conflict || !state.settings.autosaveEnabled) return;
+      doc.autosaveTimer = setTimeout(() => this.saveDoc(doc, 'autosave'), state.settings.autosaveDelayMs || 1000);
+    },
+
+    /** Save one document. Saves of the same document are queued; resolves to true when it is on disk. */
+    saveDoc(doc, reason, { force = false } = {}) {
+      clearTimeout(doc.autosaveTimer);
+      const run = async () => {
+        if (reason === 'autosave' && !doc.dirty) return true;
+        const content = doc.content;
+        try {
+          const res = await MorbeusAPI.writeFile(doc.path, content, reason, force ? '' : doc.hash);
+          if (res.conflict) {
+            this.setConflict(doc, { kind: res.conflict, diskContent: res.diskContent });
+            return false;
+          }
+          doc.savedContent = content;
+          doc.hash = res.hash;
+          doc.mtimeMs = res.mtimeMs;
+          doc.size = res.size;
+          doc.dirty = doc.content !== content; // the user may have typed while the file was being written
+          this.scheduleAutosave(doc);
+          this.updateStatusbar();
+          MorbeusEditor.syncSaveState(this);
+          return true;
+        } catch (err) {
+          this.toast(t('toastSaveError', { name: doc.name, err: err.message }));
+          return false;
+        }
+      };
+      doc.saveQueue = (doc.saveQueue || Promise.resolve()).then(run);
+      return doc.saveQueue;
     },
 
     async saveActiveDocument(reason = 'save') {
       const doc = this.activeDoc();
       if (!doc) return;
-      clearTimeout(autosaveTimer);
 
       if (doc.isScratchpad) {
         const saved = await MorbeusAPI.saveScratchpadAs(doc.content, doc.name);
         if (!saved) return;
+        const alreadyOpen = this.findTab(saved.path);
+        if (alreadyOpen) state.openTabs.splice(state.openTabs.indexOf(alreadyOpen), 1);
         Object.assign(doc, saved, { savedContent: saved.content, dirty: false, isScratchpad: false });
         state.activePath = doc.path;
         await this.refreshBootstrap();
@@ -559,18 +648,48 @@
         this.toast(t('toastSavedPath', { name: doc.name }));
         return;
       }
+      if (await this.saveDoc(doc, reason)) this.toast(t('toastSaved'));
+    },
 
-      const res = await MorbeusAPI.writeFile(doc.path, doc.content, reason);
-      doc.savedContent = doc.content;
-      doc.hash = res.hash;
-      doc.mtimeMs = res.mtimeMs;
-      doc.size = res.size;
-      doc.dirty = false;
+    setConflict(doc, conflict) {
+      clearTimeout(doc.autosaveTimer);
+      doc.conflict = conflict;
       this.updateStatusbar();
-      if (reason === 'save') {
-        const saveSpan = document.querySelector('#btn-save span');
-        if (saveSpan) saveSpan.textContent = t('saved');
-        this.toast(t('toastSaved'));
+      if (state.view === 'editor' && doc === this.activeDoc()) this.renderCurrentView();
+    },
+
+    /** Compare an open document with the file on disk: reload it when clean, raise a conflict when edited. */
+    async checkDocOnDisk(doc) {
+      if (!doc || doc.isScratchpad) return;
+      const path = doc.path;
+      let disk = await MorbeusAPI.checkDisk(path, doc.hash);
+      if (disk.state === 'missing') {
+        // Editors and Git replace files in two steps: do not mistake that for a deletion.
+        await new Promise((res) => setTimeout(res, 450));
+        if (doc.path !== path) return;
+        disk = await MorbeusAPI.checkDisk(path, doc.hash);
+      }
+      if (doc.path !== path || !state.openTabs.includes(doc)) return;
+      if (disk.state === 'same' || disk.content === doc.savedContent) {
+        if (doc.conflict) {
+          doc.conflict = null;
+          this.scheduleAutosave(doc);
+          if (state.view === 'editor' && doc === this.activeDoc()) this.renderCurrentView();
+        }
+        return;
+      }
+      if (disk.state === 'missing') {
+        if (!doc.conflict || doc.conflict.kind !== 'unlink') this.setConflict(doc, { kind: 'unlink' });
+      } else if (!doc.dirty) {
+        const fresh = await MorbeusAPI.readFile(path);
+        if (doc.dirty) { this.setConflict(doc, { kind: 'change', diskContent: fresh.content }); return; }
+        this.replaceDocFromDisk(fresh);
+        if (doc === this.activeDoc()) {
+          if (state.view === 'editor') this.renderCurrentView();
+          this.toast(t('toastExternalReload'));
+        }
+      } else if (!doc.conflict || doc.conflict.diskContent !== disk.content) {
+        this.setConflict(doc, { kind: 'change', diskContent: disk.content });
       }
     },
 
@@ -578,21 +697,82 @@
       const doc = this.activeDoc();
       if (!doc) return;
       await MorbeusAPI.createManualSnapshot(doc.path, doc.content, t('histPreReloadLabel'));
-      const disk = await MorbeusAPI.readFile(doc.path);
-      this.replaceDocFromDisk(disk);
+      this.replaceDocFromDisk(await MorbeusAPI.readFile(doc.path));
       this.renderCurrentView();
       this.toast(t('toastReloadedDisk'));
     },
 
     async resolveConflictKeep() {
       const doc = this.activeDoc();
-      if (!doc) return;
-      if (state.conflict && state.conflict.diskContent) {
-        await MorbeusAPI.createManualSnapshot(doc.path, state.conflict.diskContent, t('histExternalLabel'));
+      if (!doc || !doc.conflict) return;
+      if (typeof doc.conflict.diskContent === 'string') {
+        await MorbeusAPI.createManualSnapshot(doc.path, doc.conflict.diskContent, t('histExternalLabel'));
       }
-      state.conflict = null;
-      await this.saveActiveDocument('save');
+      doc.conflict = null;
+      if (await this.saveDoc(doc, 'save', { force: true })) this.toast(t('toastSaved'));
       this.renderCurrentView();
+    },
+
+    /** Run a rename/move on disk and keep the open tab (and its unsaved text) attached to the file. */
+    async relocateDoc(filePath, action) {
+      const doc = this.findTab(filePath);
+      if (doc && doc.dirty && !doc.conflict && !(await this.saveDoc(doc, 'save'))) return null;
+      const nextPath = await action();
+      if (doc) {
+        const wasActive = doc === this.activeDoc();
+        doc.path = nextPath;
+        doc.name = nextPath.split(/[\\/]/).pop();
+        if (wasActive) state.activePath = nextPath;
+        this.scheduleAutosave(doc);
+      }
+      await this.refreshBootstrap();
+      return nextPath;
+    },
+
+    /** Called by the native window before closing: nothing typed may be lost silently. */
+    async requestClose() {
+      await MorbeusAPI.acknowledgeClose();
+      if (this.closing) return;
+      this.closing = true;
+      try {
+        if (state.settings.autosaveEnabled) {
+          for (const doc of state.openTabs) {
+            if (doc.dirty && !doc.isScratchpad && !doc.conflict) await this.saveDoc(doc, 'save');
+          }
+        }
+        const unsaved = state.openTabs.filter((doc) => doc.dirty);
+        if (unsaved.length) {
+          const names = unsaved.map((doc) => doc.name).join(', ');
+          if (!(await this.confirm({ title: t('unsavedTitle'), text: t('unsavedText', { names }), okLabel: t('quitAnyway') }))) return;
+        }
+        const active = this.activeDoc();
+        await MorbeusAPI.updateSettings({
+          openFiles: state.openTabs.filter((doc) => !doc.isScratchpad).map((doc) => doc.path),
+          activeFile: active && !active.isScratchpad ? active.path : null,
+        }).catch(() => {}); // not remembering the tabs must never block closing
+        await MorbeusAPI.approveClose();
+      } finally {
+        this.closing = false;
+      }
+    },
+
+    /** Links inside rendered documents never navigate the app window. */
+    async followLink(anchor) {
+      const href = anchor.getAttribute('href') || anchor.getAttribute('xlink:href') || '';
+      if (/^(https?:\/\/|mailto:)/i.test(href)) { await MorbeusAPI.openExternalUrl(href); return; }
+      if (href.startsWith('#')) {
+        let id = href.slice(1);
+        try { id = decodeURIComponent(id); } catch (_) { /* keep the raw id */ }
+        const root = anchor.closest('.editorial-doc');
+        const dest = root && root.querySelector(`#${CSS.escape(id)}`);
+        if (dest) dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      const doc = this.activeDoc();
+      const res = await MorbeusAPI.resolveLink(doc && !doc.isScratchpad ? doc.path : '', href);
+      if (res.kind === 'document') await this.openFile(res.path);
+      else if (res.kind === 'file') { await MorbeusAPI.showInFolder(res.path); this.toast(t('toastLinkShown')); }
+      else this.toast(t(res.kind === 'missing' ? 'toastLinkMissing' : 'toastLinkBlocked', { path: res.path || href }));
     },
 
     async addWorkspace() {
@@ -625,9 +805,43 @@
       this.toast(t('toastCreatedFile', { name: created.name }));
     },
 
+    /** Open files where they are, without connecting a folder or copying anything. */
+    async openFiles() {
+      const files = await MorbeusAPI.pickAndOpenFiles();
+      for (const f of files) await this.openFile(f);
+    },
+
+    /** Take a file out of the sidebar. Its text is saved first; the tab closes with it. */
+    async removeFromSidebar(filePath, action) {
+      if (this.findTab(filePath)) {
+        await this.closeTab(filePath);
+        if (this.findTab(filePath)) return; // the user kept unsaved changes
+      }
+      await action();
+      await this.refreshBootstrap();
+    },
+
+    askRemoveFile(filePath) {
+      this.openFormModal({
+        title: t('removeFileTitle'),
+        subtitle: filePath.split(/[\\/]/).pop(),
+        iconHtml: Icons.file(),
+        submitLabel: t('removeFileBtn'),
+        fields: [{ name: 'mode', type: 'select', label: t('removeFileField'), options: [
+          { value: 'hide', label: t('removeFileHide') },
+          { value: 'trash', label: t('removeFileTrash') },
+        ] }],
+        onSubmit: async ({ mode }) => {
+          const trash = mode === 'trash';
+          await this.removeFromSidebar(filePath, () => (trash ? MorbeusAPI.trashFile(filePath) : MorbeusAPI.unlinkFile(filePath)));
+          if (!this.findTab(filePath)) this.toast(t(trash ? 'toastFileTrashed' : 'toastFileUnlinked'));
+        },
+      });
+    },
+
     async importFiles() {
       const dir = this.getActiveWorkspaceDir();
-      if (!dir) { this.toast(t('toastConnectFirst')); return; }
+      if (!dir) { await this.openFiles(); return; }
       const imported = await MorbeusAPI.pickAndImportFiles(dir);
       if (imported.length) {
         await this.refreshBootstrap();
@@ -673,6 +887,7 @@
         { group: t('palGroupTheme'), label: state.settings.theme === 'dark' ? t('themeToLight') : t('themeToDark'), run: () => this.updateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' }) },
         { group: t('palGroupView'), label: `${t('setWidth')}: ${t('widthFull')}`, run: () => this.updateSettings({ widthMode: 'full' }) },
         { group: t('palGroupFile'), label: t('newMd'), run: () => this.createNewDocument() },
+        { group: t('palGroupFile'), label: t('openFiles'), run: () => this.openFiles() },
         { group: t('palGroupFolder'), label: t('connectFolder'), run: () => this.addWorkspace() },
         { group: t('palGroupNav'), label: t('navLibrary'), run: () => this.setView('library') },
         { group: t('palGroupNav'), label: t('navConverter'), run: () => this.setView('converter') },
@@ -686,7 +901,7 @@
         });
       }
       state.documents.slice(0, 50).forEach((d) => {
-        actions.push({ group: t('palGroupFile'), label: `${d.title} (${d.workspaceName})`, run: () => this.openFile(d.path) });
+        actions.push({ group: t('palGroupFile'), label: `${d.title} (${d.workspaceId ? d.workspaceName : t('looseFiles')})`, run: () => this.openFile(d.path) });
       });
 
       let filtered = actions;
@@ -783,7 +998,16 @@
             </select>
           </div>
 
+          <div>
+            <label class="field-lbl">${t('setHistoryPlace')}</label>
+            <select id="st-meta" class="select">
+              <option value="appData" ${s.metadataMode !== 'workspaceDotDir' ? 'selected' : ''}>${t('setHistoryApp')}</option>
+              <option value="workspaceDotDir" ${s.metadataMode === 'workspaceDotDir' ? 'selected' : ''}>${t('setHistoryWs')}</option>
+            </select>
+          </div>
+
           <div style="display:grid;gap:10px;">
+            <label style="display:flex;gap:10px;align-items:center;cursor:pointer;"><input type="checkbox" id="st-reopen" ${s.reopenFiles ? 'checked' : ''} style="accent-color:var(--accent);" /> ${t('setReopenFiles')}</label>
             <label style="display:flex;gap:10px;align-items:center;cursor:pointer;"><input type="checkbox" id="st-auto" ${s.autosaveEnabled ? 'checked' : ''} style="accent-color:var(--accent);" /> ${t('setAutosave')}</label>
             <label style="display:flex;gap:10px;align-items:center;cursor:pointer;"><input type="checkbox" id="st-lines" ${s.lineNumbers ? 'checked' : ''} style="accent-color:var(--accent);" /> ${t('setLineNumbers')}</label>
             <label style="display:flex;gap:10px;align-items:center;cursor:pointer;"><input type="checkbox" id="st-sync" ${s.scrollSyncEnabled ? 'checked' : ''} style="accent-color:var(--accent);" /> ${t('setScrollSync')}</label>
@@ -812,6 +1036,8 @@
       body.querySelector('#st-theme').onchange = (e) => this.updateSettings({ theme: e.target.value });
       body.querySelector('#st-font').onchange = (e) => this.updateSettings({ fontFamily: e.target.value });
       body.querySelector('#st-width').onchange = (e) => this.updateSettings({ widthMode: e.target.value });
+      body.querySelector('#st-meta').onchange = (e) => this.updateSettings({ metadataMode: e.target.value });
+      body.querySelector('#st-reopen').onchange = (e) => this.updateSettings({ reopenFiles: e.target.checked });
       body.querySelector('#st-auto').onchange = (e) => this.updateSettings({ autosaveEnabled: e.target.checked });
       body.querySelector('#st-lines').onchange = (e) => this.updateSettings({ lineNumbers: e.target.checked });
       body.querySelector('#st-sync').onchange = (e) => this.updateSettings({ scrollSyncEnabled: e.target.checked });
@@ -837,7 +1063,30 @@
     });
   }
 
+  /** Accessible names, pressed states and label associations, kept in sync with every re-render. */
+  function syncAccessibility() {
+    document.querySelectorAll('button[title]:not([aria-label])').forEach((b) => {
+      if (!b.textContent.trim()) b.setAttribute('aria-label', b.title);
+    });
+    document.querySelectorAll('.seg-btn').forEach((b) => {
+      const on = b.classList.contains('active');
+      if (b.dataset.view) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+      else b.setAttribute('aria-pressed', String(on));
+    });
+    document.querySelectorAll('label.field-lbl:not([for])').forEach((label) => {
+      const control = label.parentElement.querySelector('input[id], select[id], textarea[id]');
+      if (control) label.htmlFor = control.id;
+    });
+  }
+
   async function boot() {
+    let a11yQueued = false;
+    new MutationObserver(() => {
+      if (a11yQueued) return;
+      a11yQueued = true;
+      setTimeout(() => { a11yQueued = false; syncAccessibility(); }, 0);
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('unhandledrejection', (e) => app.toast(t('toastError', { err: (e.reason && e.reason.message) || e.reason })));
     hydrateStaticIcons();
 
     document.getElementById('btn-toggle-sidebar').onclick = () => {
@@ -878,7 +1127,7 @@
       app.updateSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' });
     document.getElementById('btn-settings').onclick = () => app.openSettingsModal();
     document.getElementById('btn-refresh').onclick = () => app.refreshBootstrap().then(() => app.toast(t('toastFoldersRefreshed')));
-    document.getElementById('btn-import-files').onclick = () => app.importFiles();
+    document.getElementById('btn-import-files').onclick = () => app.openFiles();
     document.getElementById('btn-copy-path').onclick = async () => {
       const d = app.activeDoc();
       if (d && !d.isScratchpad) { await MorbeusAPI.copyToClipboard(d.path); app.toast(t('toastPathCopied')); }
@@ -928,27 +1177,19 @@
       else if (mod && e.key === '0') { e.preventDefault(); app.resetZoom(); }
     });
 
-    await MorbeusAPI.onExternalFileEvent(async (evt) => {
-      await app.refreshBootstrap();
-      const doc = app.activeDoc();
-      if (!doc || doc.isScratchpad || doc.path.toLowerCase() !== (evt.path || '').toLowerCase()) return;
-      if (evt.kind === 'unlink') {
-        state.conflict = { filePath: doc.path, kind: 'unlink' };
-        app.renderCurrentView();
-        return;
-      }
-      if (evt.kind === 'change') {
-        if (evt.hash && evt.hash === doc.hash && !doc.dirty) return;
-        const disk = await MorbeusAPI.readFile(doc.path);
-        if (!doc.dirty) {
-          app.replaceDocFromDisk(disk);
-          app.renderCurrentView();
-          app.toast(t('toastExternalReload'));
-        } else {
-          state.conflict = { filePath: doc.path, kind: 'change', diskContent: disk.content };
-          app.renderCurrentView();
-        }
-      }
+    document.addEventListener('click', (e) => {
+      const anchor = e.target.closest && e.target.closest('.editorial-doc a');
+      if (!anchor) return;
+      e.preventDefault();
+      app.followLink(anchor);
+    });
+    window.addEventListener('focus', () => app.checkDocOnDisk(app.activeDoc()));
+
+    await MorbeusAPI.onExternalFileEvent((evt) => {
+      clearTimeout(refreshTimer); // bursts (git checkout, sync tools) must not rescan the library every time
+      refreshTimer = setTimeout(() => app.refreshBootstrap(), 400);
+      if (evt.kind === 'dir-change') state.openTabs.forEach((doc) => app.checkDocOnDisk(doc));
+      else app.checkDocOnDisk(app.findTab(evt.path));
     });
 
     await MorbeusAPI.onPdfExportCompleted((res) => {
@@ -957,12 +1198,14 @@
     });
 
     await app.refreshBootstrap();
-    if (state.recentFiles.length > 0) {
-      await app.openFile(state.recentFiles[0]);
-    } else {
-      await app.ensureScratchpadOpen();
+    if (state.settings.reopenFiles) {
+      for (const path of state.settings.openFiles || []) await app.openFile(path, { quiet: true });
+      if (state.settings.activeFile && app.findTab(state.settings.activeFile)) app.switchTab(state.settings.activeFile);
     }
+    await app.ensureScratchpadOpen();
   }
+
+  window.MorbeusApp = app;
 
   window.addEventListener('DOMContentLoaded', () => {
     boot().catch((err) => {

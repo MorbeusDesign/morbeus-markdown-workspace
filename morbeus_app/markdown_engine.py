@@ -5,16 +5,18 @@ import re
 import unicodedata
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
 
 import yaml
 from markdown_it import MarkdownIt
+from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
+
+from .safety import load_yaml, resolve_local_ref, split_frontmatter, to_json_safe
 
 
 def _slugify(text: str) -> str:
@@ -42,14 +44,57 @@ def _highlight_code(code: str, lang: str, _attrs: str) -> str:
     return f'<pre data-lang="{label}"><code class="language-{label} pygments">{highlighted}</code></pre>'
 
 
+IMAGE_MSGS = {
+    "en": {"remote": "Remote image not loaded (offline)", "missing": "Image not found"},
+    "de": {"remote": "Externes Bild nicht geladen (offline)", "missing": "Bild nicht gefunden"},
+    "it": {"remote": "Immagine remota non caricata (offline)", "missing": "Immagine non trovata"},
+}
+
+
+def _render_preview_image(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
+    """Resolve local images against the document folder; never emit a URL that leaves the machine."""
+    token = tokens[idx]
+    src = str(token.attrGet("src") or "")
+    alt = self.renderInlineAsText(token.children or [], options, env)
+    title = token.attrGet("title")
+    title_attr = f' title="{html.escape(str(title))}"' if title else ""
+    if src.lower().startswith("data:image/"):
+        return f'<img src="{html.escape(src)}" alt="{html.escape(alt)}"{title_attr} />'
+    target = resolve_local_ref(src, env.get("base_dir"))
+    if target is not None and target.is_absolute() and target.is_file():
+        return f'<img src="{html.escape(target.as_uri())}" alt="{html.escape(alt)}"{title_attr} />'
+    msgs = IMAGE_MSGS.get(env.get("lang", "en"), IMAGE_MSGS["en"])
+    reason = msgs["missing"] if target is not None or env.get("base_dir") is None and "//" not in src else msgs["remote"]
+    return (
+        f'<span class="img-placeholder" role="img" aria-label="{html.escape(alt or src)}">'
+        f"{html.escape(reason)}: {html.escape(alt or src)}</span>"
+    )
+
+
+def _render_preview_fence(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
+    token = tokens[idx]
+    lang = token.info.strip().split(maxsplit=1)[0] if token.info.strip() else ""
+    rendered = _highlight_code(token.content, lang, "")
+    return re.sub(r"^<(\w+)", lambda m: f"<{m.group(1)}{self.renderAttrs(token)}", rendered, count=1) + "\n"
+
+
+def _render_preview_math_block(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
+    token = tokens[idx]
+    return f'<div class="math block"{self.renderAttrs(token)}>{html.escape(token.content.strip())}</div>\n'
+
+
 def _create_preview_md() -> MarkdownIt:
     md = (
         MarkdownIt("gfm-like", {"html": False, "linkify": True, "typographer": True, "highlight": _highlight_code})
         .use(front_matter_plugin)
         .use(tasklists_plugin, enabled=True)
         .use(footnote_plugin)
+        .use(dollarmath_plugin, allow_labels=False, allow_space=False, allow_digits=False, double_inline=True)
     )
     md.enable(["table", "strikethrough"])
+    md.add_render_rule("image", _render_preview_image)
+    md.add_render_rule("fence", _render_preview_fence)
+    md.add_render_rule("math_block", _render_preview_math_block)
     return md
 
 
@@ -59,6 +104,7 @@ def _create_clean_md() -> MarkdownIt:
         .use(front_matter_plugin)
         .use(tasklists_plugin, enabled=False)
         .use(footnote_plugin)
+        .use(dollarmath_plugin, allow_labels=False, allow_space=False, allow_digits=False, double_inline=True)
     )
     md.enable(["table", "strikethrough"])
     return md
@@ -79,6 +125,7 @@ BLOCK_OPEN_TOKENS = {
     "hr",
     "fence",
     "code_block",
+    "math_block",
 }
 
 
@@ -116,7 +163,26 @@ LINT_MSGS: dict[str, dict[str, str]] = {
 }
 
 
-def render_markdown_preview(markdown_text: str, lang: str = "en") -> dict[str, Any]:
+def _apply_callouts(rendered_html: str, lang: str) -> str:
+    """Transform GitHub-style callout blockquotes: > [!NOTE], [!TIP], [!WARNING], [!IMPORTANT], [!CAUTION]."""
+    labels = CALLOUT_LABELS.get(lang, CALLOUT_LABELS["en"])
+
+    def _callout_sub(match: re.Match[str]) -> str:
+        kind = match.group(3).upper()
+        return (
+            f'<blockquote{match.group(1) or ""} class="callout callout-{kind.lower()}">'
+            f'<div class="callout-title">{labels.get(kind, kind)}</div><p{match.group(2) or ""}>'
+        )
+
+    return re.sub(
+        r"<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(?:<br\s*/?>|\n)?",
+        _callout_sub,
+        rendered_html,
+        flags=re.IGNORECASE,
+    )
+
+
+def render_markdown_preview(markdown_text: str, lang: str = "en", file_path: str | None = None) -> dict[str, Any]:
     tokens = _PREVIEW_MD.parse(markdown_text)
     headings: list[dict[str, Any]] = []
     slug_counts: dict[str, int] = {}
@@ -140,32 +206,15 @@ def render_markdown_preview(markdown_text: str, lang: str = "en") -> dict[str, A
             line_num = (tok.map[0] + 1) if tok.map else 1
             headings.append({"level": level, "text": text, "line": line_num, "id": hid})
 
-    rendered_html = _PREVIEW_MD.renderer.render(tokens, _PREVIEW_MD.options, {})
-    # Transform GitHub-style callout blockquotes: > [!NOTE], [!TIP], [!WARNING], [!IMPORTANT], [!CAUTION]
-    labels = CALLOUT_LABELS.get(lang, CALLOUT_LABELS["en"])
-
-    def _callout_sub(match: re.Match[str]) -> str:
-        bq_attrs = match.group(1) or ""
-        p_attrs = match.group(2) or ""
-        kind = match.group(3).upper()
-        return (
-            f'<blockquote{bq_attrs} class="callout callout-{kind.lower()}">'
-            f'<div class="callout-title">{labels.get(kind, kind)}</div><p{p_attrs}>'
-        )
-
-    rendered_html = re.sub(
-        r"<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(?:<br\s*/?>|\n)?",
-        _callout_sub,
-        rendered_html,
-        flags=re.IGNORECASE,
-    )
+    env = {"base_dir": Path(file_path).parent if file_path else None, "lang": lang}
+    rendered_html = _apply_callouts(_PREVIEW_MD.renderer.render(tokens, _PREVIEW_MD.options, env), lang)
     return {"html": rendered_html, "headings": headings}
 
 
 def parse_frontmatter(markdown_text: str) -> dict[str, Any]:
     empty = {"title": "", "slug": "", "date": "", "tags": [], "excerpt": "", "extra": {}}
-    match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", markdown_text)
-    if not match:
+    raw_yaml, body = split_frontmatter(markdown_text)
+    if raw_yaml is None:
         return {
             "hasFrontmatter": False,
             "valid": True,
@@ -174,21 +223,19 @@ def parse_frontmatter(markdown_text: str) -> dict[str, Any]:
             "fields": empty,
         }
 
-    raw_yaml = match.group(1)
-    body = markdown_text[match.end():]
     try:
-        parsed = yaml.safe_load(raw_yaml)
+        parsed = load_yaml(raw_yaml)
         if parsed is not None and not isinstance(parsed, dict):
             return {
                 "hasFrontmatter": True,
                 "valid": False,
-                "error": "Il frontmatter YAML deve essere una mappa chiave/valore.",
+                "error": "key/value map expected",
                 "body": body,
                 "fields": empty,
             }
         obj = parsed or {}
         known = {"title", "slug", "date", "tags", "excerpt"}
-        extra = {k: v for k, v in obj.items() if k not in known}
+        extra = to_json_safe({k: v for k, v in obj.items() if k not in known})
         raw_tags = obj.get("tags", [])
         if isinstance(raw_tags, list):
             tags = [str(t).strip() for t in raw_tags if str(t).strip()]
@@ -225,35 +272,33 @@ def parse_frontmatter(markdown_text: str) -> dict[str, Any]:
 
 
 def apply_frontmatter(markdown_text: str, fields: dict[str, Any]) -> str:
+    """Update the inspector fields only: other keys keep their order, type and value."""
     parsed = parse_frontmatter(markdown_text)
-    ordered: dict[str, Any] = {}
-    if str(fields.get("title", "")).strip():
-        ordered["title"] = str(fields["title"]).strip()
-    if str(fields.get("slug", "")).strip():
-        ordered["slug"] = str(fields["slug"]).strip()
-    if str(fields.get("date", "")).strip():
-        ordered["date"] = str(fields["date"]).strip()
-    tags = [str(t).strip() for t in (fields.get("tags") or []) if str(t).strip()]
-    if tags:
-        ordered["tags"] = tags
-    if str(fields.get("excerpt", "")).strip():
-        ordered["excerpt"] = str(fields["excerpt"]).strip()
-    for k, v in (fields.get("extra") or {}).items():
-        ordered[k] = v
+    if not parsed["valid"]:
+        raise ValueError(f"Invalid YAML frontmatter: {parsed['error']}")
+    raw_yaml, _ = split_frontmatter(markdown_text)
+    meta: dict[Any, Any] = dict(load_yaml(raw_yaml) or {}) if raw_yaml is not None else {}
+
+    values: dict[str, Any] = {k: str(fields.get(k) or "").strip() for k in ("title", "slug", "date", "excerpt")}
+    values["tags"] = [str(t).strip() for t in (fields.get("tags") or []) if str(t).strip()]
+    for key in ("title", "slug", "date", "tags", "excerpt"):
+        if values[key] == parsed["fields"][key]:
+            continue
+        if values[key]:
+            meta[key] = values[key]
+        else:
+            meta.pop(key, None)
 
     body = parsed["body"].lstrip("\r\n")
-    if not ordered:
+    if not meta:
         return body
-
-    yaml_str = yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True).strip()
+    yaml_str = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()
     return f"---\n{yaml_str}\n---\n\n{body}"
 
 
 def strip_frontmatter(markdown_text: str) -> str:
-    match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", markdown_text)
-    if not match:
-        return markdown_text
-    return markdown_text[match.end():].lstrip("\r\n")
+    raw_yaml, body = split_frontmatter(markdown_text)
+    return markdown_text if raw_yaml is None else body.lstrip("\r\n")
 
 
 def lint_markdown_document(markdown_text: str, file_path: str | None, lang: str = "en") -> list[dict[str, Any]]:
@@ -330,10 +375,9 @@ def lint_markdown_document(markdown_text: str, file_path: str | None, lang: str 
                         "message": msgs["missing_alt"].format(src=src),
                     }
                 )
-            if base_dir and not re.match(r"^(https?:|data:)", src, re.IGNORECASE):
-                ref_clean = unquote(src.split("#")[0].split("?")[0])
-                target = Path(ref_clean) if Path(ref_clean).is_absolute() else (base_dir / ref_clean)
-                if ref_clean and not target.exists():
+            if base_dir:
+                target = resolve_local_ref(src, base_dir)
+                if target is not None and not target.exists():
                     issues.append(
                         {
                             "id": f"img-{idx}-{src}",
@@ -346,10 +390,9 @@ def lint_markdown_document(markdown_text: str, file_path: str | None, lang: str 
 
         for lm in re.finditer(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", line):
             href = lm.group(2).strip()
-            if base_dir and not re.match(r"^(https?:|mailto:|tel:|#|data:)", href, re.IGNORECASE):
-                ref_clean = unquote(href.split("#")[0].split("?")[0])
-                target = Path(ref_clean) if Path(ref_clean).is_absolute() else (base_dir / ref_clean)
-                if ref_clean and not target.exists():
+            if base_dir:
+                target = resolve_local_ref(href, base_dir)
+                if target is not None and not target.exists():
                     issues.append(
                         {
                             "id": f"lnk-{idx}-{href}",
@@ -554,8 +597,9 @@ def export_html_document(
     style: str,
     external_noopener: bool,
     title: str = "Morbeus Markdown Document",
+    lang: str = "en",
 ) -> str:
-    fragment = _CLEAN_MD.render(markdown_text).strip()
+    fragment = _apply_callouts(_CLEAN_MD.render(markdown_text), lang).strip()
     if external_noopener:
         fragment = re.sub(
             r'<a\s+href="(https?://[^"]+)"(?![^>]*rel=)',
@@ -576,7 +620,8 @@ def export_html_document(
             "blockquote{margin:1.25rem 0;padding-left:1rem;border-left:3px solid currentColor}"
             "table{width:100%;border-collapse:collapse;margin:1.25rem 0}"
             "th,td{border:1px solid rgba(127,127,127,.35);padding:.55rem .8rem;text-align:left}"
-            "img{max-width:100%;height:auto}"
+            "img,svg{max-width:100%;height:auto}"
+            ".callout-title{font-weight:700}.math.block{overflow-x:auto;text-align:center;margin:1.25rem 0}"
         )
     else:
         is_dark = style == "morbeus-dark"
@@ -600,12 +645,14 @@ def export_html_document(
             f"code{{background:{code_bg};color:{heading};padding:.12em .38em;border-radius:4px;font-family:'JetBrains Mono',Consolas,monospace;font-size:.88em}}"
             "pre code{background:transparent;padding:0;font-size:inherit}"
             f"table{{width:100%;border-collapse:collapse;margin:1.4rem 0}}th,td{{border:1px solid {border};padding:.65rem .85rem;text-align:left}}th{{background:{code_bg};color:{heading}}}"
-            f"hr{{border:none;border-top:1px solid {border};margin:2rem 0}}img{{max-width:100%;height:auto;border-radius:8px}}"
+            f"hr{{border:none;border-top:1px solid {border};margin:2rem 0}}img,svg{{max-width:100%;height:auto}}img{{border-radius:8px}}"
+            f".callout{{font-style:normal;background:{code_bg};border-radius:0 10px 10px 0;padding:.8rem 1.25rem}}.callout-title{{font-weight:700;color:{accent};font-size:.85em}}"
+            ".math.block{overflow-x:auto;text-align:center;margin:1.4rem 0}"
         )
 
     safe_title = html.escape(title)
     return (
-        f"<!DOCTYPE html>\n<html lang=\"it\">\n<head>\n  <meta charset=\"UTF-8\" />\n"
+        f"<!DOCTYPE html>\n<html lang=\"{html.escape(lang)}\">\n<head>\n  <meta charset=\"UTF-8\" />\n"
         f"  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n"
         f"  <title>{safe_title}</title>\n  <style>{css}</style>\n</head>\n<body>\n"
         f"  <article>\n{fragment}\n  </article>\n</body>\n</html>\n"

@@ -84,89 +84,30 @@ window.MorbeusViews = (function () {
     ];
   }
 
-  /* -------------------------------------------------------------------- */
-  /* WELCOME VIEW (Brand logo.svg inside concentric dial emblem)          */
-  /* -------------------------------------------------------------------- */
-  function renderWelcome(container, app) {
-    const ticks = Array.from({ length: 72 }, (_, i) => i * 5)
-      .map((deg) => {
-        const rad = (deg * Math.PI) / 180;
-        const r1 = deg % 15 === 0 ? 89 : 92;
-        const r2 = 96;
-        return `<line x1="${(112 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(112 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(112 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(112 + r2 * Math.sin(rad)).toFixed(1)}" />`;
-      })
-      .join('');
-
-    const recentsHtml = app.state.recentFiles.length
-      ? `<div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border-subtle);">
-          <div class="field-lbl">${t('welcomeRecents')}</div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            ${app.state.recentFiles.slice(0, 5).map((fp) => {
-              const name = fp.split(/[\\/]/).pop();
-              return `<button type="button" class="icon-btn bordered" data-open-file="${esc(fp)}" title="${esc(fp)}">${Icons.file()}<span>${esc(name)}</span></button>`;
-            }).join('')}
-          </div>
-        </div>`
-      : '';
-
-    container.innerHTML = `
-      <section class="welcome-wrap">
-        <div class="welcome-card">
-          <div>
-            <div class="field-lbl">MORBEUS DEV · PYTHON LOCAL MARKDOWN STUDIO</div>
-            <h1 style="margin:0 0 12px;font-size:clamp(28px,3.6vw,42px);line-height:1.12;color:var(--text-primary);letter-spacing:-0.03em;">
-              Morbeus Markdown Workspace
-            </h1>
-            <p style="margin:0 0 22px;font-size:16px;line-height:1.65;color:var(--text-secondary);max-width:54ch;">
-              ${t('welcomeSub')}
-            </p>
-            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px;">
-              <button type="button" id="w-add-ws" class="btn-primary">+ ${t('connectFolder')}</button>
-              <button type="button" id="w-new-md" class="btn-outline">${t('welcomeNewMd')}</button>
-              <button type="button" id="w-conv" class="btn-outline">${t('welcomeConvert')}</button>
-              <button type="button" id="w-todo" class="btn-outline">${t('welcomeTodo')}</button>
-            </div>
-            <div class="cli-box" style="margin-bottom:16px;">
-              <span style="color:var(--accent);font-weight:700;">$</span>
-              <button type="button" id="w-cmd" style="border:none;background:transparent;padding:0;color:var(--text-primary);font-family:var(--font-mono);">
-                ${t('welcomeCmdHint')}
-              </button>
-            </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;">
-              <span class="chip ok"><span class="chip-dot"></span>Python Desktop Offline</span>
-              <span class="chip accent"><span class="chip-dot"></span>WCAG AA/AAA Verified</span>
-              <span class="chip"><span class="chip-dot"></span>Full Width + Zoom 75–220%</span>
-              <span class="chip"><span class="chip-dot"></span>Watchdog live sync</span>
-            </div>
-            ${recentsHtml}
-          </div>
-
-          <div class="emblem" aria-hidden="true">
-            <svg viewBox="0 0 224 224">
-              <defs><path id="morb-orbit" d="M 112,112 m -78,0 a 78,78 0 1,1 156,0 a 78,78 0 1,1 -156,0" /></defs>
-              <circle cx="112" cy="112" r="106" fill="none" stroke="var(--ring-stroke)" stroke-width="1" />
-              <circle cx="112" cy="112" r="96" fill="none" stroke="var(--ring-stroke)" stroke-width="0.8" />
-              <circle cx="112" cy="112" r="64" fill="none" stroke="var(--ring-stroke)" stroke-width="1" />
-              <g stroke="var(--ring-stroke)" stroke-width="0.85">${ticks}</g>
-              <g class="emblem-orbit">
-                <text style="font-family:var(--font-mono);font-size:7.6px;letter-spacing:2.3px;fill:var(--ring-text);text-transform:uppercase;">
-                  <textPath href="#morb-orbit">MORBEUS MARKDOWN WORKSPACE · PYTHON · OFFLINE ·</textPath>
-                </text>
-              </g>
-            </svg>
-            <img class="emblem-logo" src="${app.getLogoSrc()}" alt="Logo Morbeus Dev" />
-          </div>
-        </div>
-      </section>`;
-
-    container.querySelector('#w-add-ws').onclick = () => app.addWorkspace();
-    container.querySelector('#w-new-md').onclick = () => app.createNewDocument();
-    container.querySelector('#w-conv').onclick = () => app.setView('converter');
-    container.querySelector('#w-todo').onclick = () => app.setView('todo');
-    container.querySelector('#w-cmd').onclick = () => app.openPalette();
-    container.querySelectorAll('[data-open-file]').forEach((b) => {
-      b.onclick = () => app.openFile(b.dataset.openFile);
-    });
+  /**
+   * Views are rebuilt after an async call. This keeps the caret in the field the user is typing in,
+   * and drops results that arrive after the user moved to another view.
+   */
+  let viewSeq = 0;
+  function beginView(app, view) {
+    const seq = ++viewSeq;
+    const focused = document.activeElement && document.activeElement.id ? document.activeElement : null;
+    return {
+      stale: () => seq !== viewSeq || app.state.view !== view,
+      restoreFocus() {
+        const next = focused && document.getElementById(focused.id);
+        if (!next || next === focused) return;
+        const top = focused.savedTop || 0;
+        next.focus({ preventScroll: true });
+        if (typeof focused.selectionStart === 'number' && next.setSelectionRange) next.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+        next.scrollTop = top;
+      },
+      paint(container, html) {
+        if (focused) focused.savedTop = focused.scrollTop;
+        container.innerHTML = html;
+        this.restoreFocus();
+      },
+    };
   }
 
   /* -------------------------------------------------------------------- */
@@ -176,7 +117,9 @@ window.MorbeusViews = (function () {
 
   async function renderLibrary(container, app) {
     const templates = getTemplates();
+    const view = beginView(app, 'library');
     const results = await MorbeusAPI.searchDocuments(libState.query);
+    if (view.stale()) return;
     const recentSet = new Set(app.state.recentFiles.map((f) => f.toLowerCase()));
     const tagsCount = new Map();
     app.state.documents.forEach((d) => {
@@ -192,7 +135,7 @@ window.MorbeusViews = (function () {
       return true;
     });
 
-    container.innerHTML = `
+    view.paint(container, `
       <section class="page-view">
         <div class="page-header">
           <div>
@@ -207,7 +150,7 @@ window.MorbeusViews = (function () {
         </div>
         <div class="page-body">
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
-            <input id="lib-search" class="input" style="flex:1 1 280px;" type="search" placeholder="${t('libSearchPh')}" value="${esc(libState.query)}" />
+            <input id="lib-search" aria-label="${t('libSearchPh')}" class="input" style="flex:1 1 280px;" type="search" placeholder="${t('libSearchPh')}" value="${esc(libState.query)}" />
             <div class="segmented">
               ${[['all', t('libAll')], ['recent', t('libRecent')], ['favorites', t('libFavs')], ['archived', t('libArch')]].map(([id, lbl]) =>
                 `<button type="button" class="seg-btn ${libState.filter === id ? 'active' : ''}" data-lib-filter="${id}">${lbl}</button>`
@@ -238,22 +181,24 @@ window.MorbeusViews = (function () {
                 ${filtered.map((d) => `<article class="card" style="display:flex;flex-direction:column;gap:8px;">
                   <button type="button" data-open-doc="${esc(d.path)}" style="border:none;background:transparent;padding:0;text-align:left;">
                     <div style="font-weight:700;font-size:16px;color:var(--text-primary);">${esc(d.title)}</div>
-                    <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:2px;">${esc(d.workspaceName)} / ${esc(d.relativePath)}</div>
+                    <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:2px;">${esc(d.workspaceId ? d.workspaceName : t('looseFiles'))} / ${esc(d.relativePath)}</div>
                   </button>
                   ${!libState.compact && d.snippet ? `<p style="margin:0;font-size:13.5px;color:var(--text-secondary);line-height:1.5;">${esc(d.snippet)}</p>` : ''}
                   <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border-subtle);margin-top:auto;">
                     <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">${d.words}w · ${Math.max(1, Math.round(d.size / 1024))} KB</span>
-                    <div style="display:flex;gap:4px;">
+                    <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;">
                       <button type="button" class="icon-btn ${d.isFavorite ? 'active' : ''}" data-fav-doc="${esc(d.path)}" title="${t('favorites')}">${Icons.star(d.isFavorite)}</button>
                       <button type="button" class="icon-btn" data-ren-doc="${esc(d.path)}" data-ren-name="${esc(d.name)}" title="${t('rename')}">${Icons.edit()}</button>
-                      <button type="button" class="icon-btn" data-arch-doc="${esc(d.path)}" data-arch-ws="${esc(d.workspaceId)}" data-archived="${d.isArchived ? '1' : '0'}" title="${d.isArchived ? t('restore') : t('archive')}">${d.isArchived ? Icons.refresh() : Icons.archive()}</button>
+                      ${d.isArchived || !app.state.workspaces.some((ws) => ws.exists) ? '' : `<button type="button" class="icon-btn" data-move-doc="${esc(d.path)}" data-move-name="${esc(d.name)}" title="${t('libMoveTitle')}">${Icons.move()}</button>`}
+                      ${d.workspaceId ? `<button type="button" class="icon-btn" data-arch-doc="${esc(d.path)}" data-arch-ws="${esc(d.workspaceId)}" data-archived="${d.isArchived ? '1' : '0'}" title="${d.isArchived ? t('restore') : t('archive')}">${d.isArchived ? Icons.refresh() : Icons.archive()}</button>` : ''}
                       <button type="button" class="icon-btn" data-show-doc="${esc(d.path)}" title="${t('libShowFolder')}">${Icons.folder()}</button>
+                      <button type="button" class="icon-btn" data-del-doc="${esc(d.path)}" data-del-name="${esc(d.name)}" title="${t('delete')}">${Icons.trash()}</button>
                     </div>
                   </div>
                 </article>`).join('')}
               </div>`}
         </div>
-      </section>`;
+      </section>`);
 
     container.querySelector('#lib-new').onclick = () => app.createNewDocument();
     container.querySelector('#lib-imp').onclick = () => app.importFiles();
@@ -292,21 +237,57 @@ window.MorbeusViews = (function () {
           onSubmit: async ({ name }) => {
             const next = name.trim();
             if (!next) return;
-            await MorbeusAPI.renamePath(b.dataset.renDoc, next);
-            await app.refreshBootstrap();
+            await app.relocateDoc(b.dataset.renDoc, () => MorbeusAPI.renamePath(b.dataset.renDoc, next));
             renderLibrary(container, app);
             app.toast(t('toastRenamed'));
           },
         });
       };
     });
+    container.querySelectorAll('[data-move-doc]').forEach((b) => {
+      b.onclick = () => {
+        const options = [];
+        const addFolders = (nodes, prefix) => nodes.forEach((n) => {
+          if (n.type !== 'folder' || n.isArchived) return;
+          options.push({ value: n.path, label: `${prefix} / ${n.name}` });
+          addFolders(n.children || [], `${prefix} / ${n.name}`);
+        });
+        app.state.workspaces.filter((ws) => ws.exists).forEach((ws) => {
+          options.push({ value: ws.path, label: ws.name });
+          addFolders(app.state.trees[ws.id] || [], ws.name);
+        });
+        app.openFormModal({
+          title: t('libMoveTitle'),
+          subtitle: b.dataset.moveName,
+          iconHtml: Icons.folder(),
+          submitLabel: t('libMoveBtn'),
+          fields: [{ name: 'dest', type: 'select', label: t('libMoveField'), options }],
+          onSubmit: async ({ dest }) => {
+            await app.relocateDoc(b.dataset.moveDoc, () => MorbeusAPI.moveFile(b.dataset.moveDoc, dest));
+            renderLibrary(container, app);
+            app.toast(t('toastMoved'));
+          },
+        });
+      };
+    });
     container.querySelectorAll('[data-arch-doc]').forEach((b) => {
       b.onclick = async () => {
-        if (b.dataset.archived === '1') await MorbeusAPI.restoreArchivedFile(b.dataset.archWs, b.dataset.archDoc);
-        else await MorbeusAPI.archiveFile(b.dataset.archWs, b.dataset.archDoc);
-        await app.refreshBootstrap();
+        const { archWs, archDoc } = b.dataset;
+        await app.relocateDoc(archDoc, () => (b.dataset.archived === '1'
+          ? MorbeusAPI.restoreArchivedFile(archWs, archDoc)
+          : MorbeusAPI.archiveFile(archWs, archDoc)));
         renderLibrary(container, app);
         app.toast(b.dataset.archived === '1' ? t('toastRestored') : t('toastArchived'));
+      };
+    });
+    container.querySelectorAll('[data-del-doc]').forEach((b) => {
+      b.onclick = async () => {
+        const { delDoc, delName } = b.dataset;
+        const sure = await app.confirm({ title: t('deleteFileTitle'), text: t('todoDeleteText', { title: delName }), okLabel: t('delete') });
+        if (!sure) return;
+        await app.removeFromSidebar(delDoc, () => MorbeusAPI.trashFile(delDoc));
+        if (!app.findTab(delDoc)) app.toast(t('toastFileTrashed'));
+        await renderLibrary(container, app);
       };
     });
     container.querySelectorAll('[data-show-doc]').forEach((b) => { b.onclick = () => MorbeusAPI.showInFolder(b.dataset.showDoc); });
@@ -330,7 +311,9 @@ window.MorbeusViews = (function () {
     if (!convState.userEdited) {
       convState.raw = t('convSample');
     }
+    const view = beginView(app, 'converter');
     const res = await MorbeusAPI.convertTxt(convState.raw, convState.opts);
+    if (view.stale()) return;
     const rules = [
       ['detectHeadings', t('convRuleHeadings')],
       ['detectLists', t('convRuleLists')],
@@ -342,7 +325,7 @@ window.MorbeusViews = (function () {
       ['detectTables', t('convRuleTables')],
     ];
 
-    container.innerHTML = `
+    view.paint(container, `
       <section class="page-view">
         <div class="page-header">
           <div>
@@ -372,7 +355,7 @@ window.MorbeusViews = (function () {
         <div class="split-container" style="flex:1;">
           <div class="pane" style="flex:1;padding:20px;border-right:1px solid var(--border-subtle);">
             <div class="field-lbl">${t('convSource')}</div>
-            <textarea id="cv-raw" class="textarea" style="flex:1;resize:none;font-family:var(--font-mono);line-height:1.65;">${esc(convState.raw)}</textarea>
+            <textarea id="cv-raw" aria-label="${t('convSource')}" class="textarea" style="flex:1;resize:none;font-family:var(--font-mono);line-height:1.65;">${esc(convState.raw)}</textarea>
           </div>
           <div class="pane" style="flex:1;padding:20px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
@@ -383,12 +366,13 @@ window.MorbeusViews = (function () {
               </div>
             </div>
             ${convState.tab === 'markdown'
-              ? `<textarea id="cv-out" class="textarea" readonly style="flex:1;resize:none;font-family:var(--font-mono);line-height:1.65;">${esc(res.markdown)}</textarea>`
+              ? `<textarea id="cv-out" aria-label="${t('convOutput')}" class="textarea" readonly style="flex:1;resize:none;font-family:var(--font-mono);line-height:1.65;">${esc(res.markdown)}</textarea>`
               : `<div class="preview-scroll" style="padding:12px;"><article class="editorial-doc">${res.previewHtml}</article></div>`}
           </div>
         </div>
-      </section>`;
+      </section>`);
 
+    if (convState.tab === 'preview') MorbeusEditor.enhancePreviewRichMedia(container.querySelector('.editorial-doc'), app.state.settings.theme);
     container.querySelector('#cv-load').onclick = async () => {
       const picked = await MorbeusAPI.pickTxtFile();
       if (picked) {
@@ -403,8 +387,8 @@ window.MorbeusViews = (function () {
     container.querySelector('#cv-ins').onclick = async () => {
       const doc = app.activeDoc();
       if (!doc) return;
-      await MorbeusAPI.createManualSnapshot(doc.path, doc.content, t('histPreTxtLabel'));
-      app.updateDraftContent(`${doc.content.trimEnd()}\n\n${res.markdown}`);
+      if (!doc.isScratchpad) await MorbeusAPI.createManualSnapshot(doc.path, doc.content, t('histPreTxtLabel'));
+      await app.setDocContent(doc, `${doc.content.trimEnd()}\n\n${res.markdown}`);
       app.setView('editor');
       app.toast(t('toastTxtInserted'));
     };
@@ -428,7 +412,9 @@ window.MorbeusViews = (function () {
   const todoState = { selectedId: null, showArchived: false, filter: 'all' };
 
   async function renderTodo(container, app) {
+    const view = beginView(app, 'todo');
     const lists = await MorbeusAPI.listTodoLists();
+    if (view.stale()) return;
     const visible = lists.filter((l) => (todoState.showArchived ? l.archived : !l.archived));
     if (!todoState.selectedId || !lists.some((l) => l.id === todoState.selectedId)) {
       todoState.selectedId = (visible[0] || lists[0] || {}).id || null;
@@ -466,7 +452,7 @@ window.MorbeusViews = (function () {
       });
     };
 
-    container.innerHTML = `
+    view.paint(container, `
       <section class="page-view">
         <div class="page-header">
           <div>
@@ -506,7 +492,7 @@ window.MorbeusViews = (function () {
 
           <div class="two-col-right" id="td-main"></div>
         </div>
-      </section>`;
+      </section>`);
 
     container.querySelector('#td-dir').onclick = async () => {
       const p = await MorbeusAPI.pickTodoDirectory();
@@ -545,8 +531,8 @@ window.MorbeusViews = (function () {
         <div class="card">
           <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start;">
             <div style="flex:1;min-width:220px;">
-              <input id="td-title" value="${esc(active.title)}" style="width:100%;border:none;background:transparent;font-size:24px;font-weight:700;color:var(--text-primary);padding:0;" />
-              <input id="td-desc" value="${esc(active.description)}" placeholder="${esc(t('todoDescPh'))}" style="width:100%;border:none;background:transparent;font-size:14px;color:var(--text-secondary);margin-top:4px;padding:0;" />
+              <input id="td-title" aria-label="${t('todoCreateTitleLbl')}" value="${esc(active.title)}" style="width:100%;border:none;background:transparent;font-size:24px;font-weight:700;color:var(--text-primary);padding:0;" />
+              <input id="td-desc" aria-label="${t('todoCreateDescLbl')}" value="${esc(active.description)}" placeholder="${esc(t('todoDescPh'))}" style="width:100%;border:none;background:transparent;font-size:14px;color:var(--text-secondary);margin-top:4px;padding:0;" />
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button type="button" id="td-exp-md" class="icon-btn bordered">.md</button>
@@ -559,7 +545,7 @@ window.MorbeusViews = (function () {
           <div style="margin-top:12px;">
             <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary);margin-bottom:5px;">
               <span>${t('todoProgress')}: ${doneCount}/${active.items.length} (${pct}%)</span>
-              <button type="button" id="td-open-disk" style="border:none;background:transparent;color:var(--accent);font-family:inherit;padding:0;">${t('todoShowDisk')}</button>
+              <button type="button" id="td-open-disk" style="min-height:24px;border:none;background:transparent;color:var(--accent);font-family:inherit;padding:0;">${t('todoShowDisk')}</button>
             </div>
             <div style="height:6px;border-radius:999px;background:var(--bg-subtle);overflow:hidden;">
               <div style="width:${pct}%;height:100%;background:var(--accent);"></div>
@@ -568,8 +554,8 @@ window.MorbeusViews = (function () {
         </div>
 
         <form id="td-add-form" class="card" style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input id="td-new-text" class="input" style="flex:1 1 260px;" placeholder="${esc(t('todoAddPh'))}" />
-          <select id="td-new-prio" class="select" style="width:168px;">
+          <input id="td-new-text" aria-label="${t('todoAddPh')}" class="input" style="flex:1 1 260px;" placeholder="${esc(t('todoAddPh'))}" />
+          <select id="td-new-prio" aria-label="${t('todoEditPrioLbl')}" class="select" style="width:168px;">
             <option value="low">${t('todoPrioLow')}</option>
             <option value="normal" selected>${t('todoPrioNormal')}</option>
             <option value="high">${t('todoPrioHigh')}</option>
@@ -583,22 +569,31 @@ window.MorbeusViews = (function () {
         </div>
 
         <div style="display:grid;gap:8px;">
-          ${shownItems.map((it) => `<div class="card" draggable="true" data-td-item="${esc(it.id)}" style="display:flex;align-items:flex-start;gap:10px;padding:12px 14px;">
-            <span style="cursor:grab;color:var(--text-muted);user-select:none;">⋮⋮</span>
-            <input type="checkbox" data-td-chk="${esc(it.id)}" ${it.completed ? 'checked' : ''} style="width:17px;height:17px;margin-top:2px;accent-color:var(--accent);cursor:pointer;" />
+          ${shownItems.map((it, idx) => `<div class="card" draggable="true" data-td-item="${esc(it.id)}" style="display:flex;align-items:flex-start;gap:10px;padding:12px 14px;">
+            <span aria-hidden="true" style="cursor:grab;color:var(--text-muted);user-select:none;">⋮⋮</span>
+            <input type="checkbox" data-td-chk="${esc(it.id)}" aria-label="${esc(it.text)}" ${it.completed ? 'checked' : ''} style="width:17px;height:17px;margin-top:2px;accent-color:var(--accent);cursor:pointer;" />
             <div style="flex:1;min-width:0;">
               <div style="color:var(--text-primary);font-size:15px;${it.completed ? 'text-decoration:line-through;opacity:.68;' : ''}">${esc(it.text)}
                 ${it.priority !== 'normal' ? `<span class="chip ${it.priority === 'high' ? 'warn' : ''}" style="margin-left:6px;">${it.priority === 'high' ? t('todoBadgeHigh') : t('todoBadgeLow')}</span>` : ''}
               </div>
               ${it.note ? `<div style="font-size:13px;color:var(--text-secondary);margin-top:3px;">${esc(it.note)}</div>` : ''}
             </div>
+            <button type="button" class="icon-btn" id="td-up-${idx}" data-td-move="-1" data-td-idx="${idx}" title="${t('todoMoveUp')}" ${idx === 0 ? 'disabled' : ''}><span aria-hidden="true">↑</span></button>
+            <button type="button" class="icon-btn" id="td-down-${idx}" data-td-move="1" data-td-idx="${idx}" title="${t('todoMoveDown')}" ${idx === shownItems.length - 1 ? 'disabled' : ''}><span aria-hidden="true">↓</span></button>
             <button type="button" class="icon-btn" data-td-edit="${esc(it.id)}" title="${t('todoEditTip')}">${Icons.edit()}</button>
             <button type="button" class="icon-btn" data-td-rm="${esc(it.id)}" title="${t('todoRemoveTip')}">${Icons.close()}</button>
           </div>`).join('')}
         </div>
       </div>`;
 
-    const save = async (next) => { await MorbeusAPI.saveTodoList(next); renderTodo(container, app); };
+    const save = async (next) => {
+      try {
+        await MorbeusAPI.saveTodoList(next);
+      } catch (err) {
+        app.toast(err.message === 'todo-changed-on-disk' ? t('toastTodoStale') : t('toastError', { err: err.message }));
+      }
+      await renderTodo(container, app);
+    };
 
     main.querySelector('#td-title').onchange = (e) => save({ ...active, title: e.target.value.trim() || active.title });
     main.querySelector('#td-desc').onchange = (e) => save({ ...active, description: e.target.value });
@@ -608,6 +603,8 @@ window.MorbeusViews = (function () {
     main.querySelector('#td-exp-pdf').onclick = () => MorbeusAPI.exportTodos([active], 'pdf');
     main.querySelector('#td-arch').onclick = () => save({ ...active, archived: !active.archived });
     main.querySelector('#td-del').onclick = async () => {
+      const sure = await app.confirm({ title: t('todoDeleteTitle'), text: t('todoDeleteText', { title: active.title }), okLabel: t('delete') });
+      if (!sure) return;
       await MorbeusAPI.deleteTodoList(active.filePath);
       todoState.selectedId = null;
       renderTodo(container, app);
@@ -671,7 +668,24 @@ window.MorbeusViews = (function () {
       };
     });
 
-    // Drag & drop reorder
+    // Reorder: arrow buttons (keyboard) and drag & drop (mouse)
+    main.querySelectorAll('[data-td-move]').forEach((b) => {
+      b.onclick = async () => {
+        const step = parseInt(b.dataset.tdMove, 10);
+        const from = parseInt(b.dataset.tdIdx, 10);
+        const arr = [...active.items];
+        const a = arr.indexOf(shownItems[from]);
+        const z = arr.indexOf(shownItems[from + step]);
+        if (a < 0 || z < 0) return;
+        const [moved] = arr.splice(a, 1);
+        arr.splice(z, 0, moved);
+        await save({ ...active, items: arr });
+        const again = document.getElementById(`${step < 0 ? 'td-up' : 'td-down'}-${from + step}`);
+        const other = document.getElementById(`${step < 0 ? 'td-down' : 'td-up'}-${from + step}`);
+        const target = again && !again.disabled ? again : other;
+        if (target) target.focus();
+      };
+    });
     let dragId = null;
     main.querySelectorAll('[data-td-item]').forEach((el) => {
       el.ondragstart = () => { dragId = el.dataset.tdItem; };
@@ -713,6 +727,7 @@ window.MorbeusViews = (function () {
       return;
     }
 
+    const view = beginView(app, 'export');
     const baseName = doc.name.replace(/\.(md|markdown)$/i, '');
     const title = (doc.frontmatter && doc.frontmatter.fields && doc.frontmatter.fields.title) || baseName;
 
@@ -725,9 +740,11 @@ window.MorbeusViews = (function () {
       codePreview = await MorbeusAPI.generateExportPreview(doc.content, {
         kind: 'html', mode: expState.htmlMode, style: expState.htmlStyle, externalNoopener: expState.htmlNoopener, title,
       });
+      codePreview = await MorbeusEditor.enrichExportHtml(codePreview, expState.htmlStyle === 'morbeus-dark' ? 'dark' : 'light');
     }
 
-    container.innerHTML = `
+    if (view.stale()) return;
+    view.paint(container, `
       <section class="page-view">
         <div class="page-header">
           <div>
@@ -795,8 +812,9 @@ window.MorbeusViews = (function () {
                  <pre style="margin:0;padding:16px;border-radius:var(--radius-md);background:var(--bg-panel);border:1px solid var(--border-subtle);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;line-height:1.6;white-space:pre-wrap;word-break:break-word;">${esc(codePreview)}</pre>`}
           </div>
         </div>
-      </section>`;
+      </section>`);
 
+    if (expState.tab === 'pdf') MorbeusEditor.enhancePreviewRichMedia(container.querySelector('.editorial-doc'), expState.pdfTheme);
     container.querySelectorAll('[data-exp-tab]').forEach((b) => { b.onclick = () => { expState.tab = b.dataset.expTab; renderExport(container, app); }; });
     if (expState.tab === 'markdown') {
       container.querySelector('#ex-fm').onchange = (e) => { expState.mdFm = e.target.checked; renderExport(container, app); };
@@ -820,8 +838,9 @@ window.MorbeusViews = (function () {
       container.querySelector('#ex-pdf-h').onchange = (e) => { expState.pdfHeader = e.target.checked; renderExport(container, app); };
       container.querySelector('#ex-pdf-f').onchange = (e) => { expState.pdfFooter = e.target.checked; renderExport(container, app); };
       container.querySelector('#ex-pdf-run').onclick = async () => {
+        const fresh = await MorbeusAPI.renderMarkdown(doc.content, doc.isScratchpad ? '' : doc.path);
         const r = await MorbeusAPI.exportPdf({
-          htmlBody: (doc.rendered && doc.rendered.html) || '',
+          htmlBody: await MorbeusEditor.renderForPdf(fresh.rendered.html, expState.pdfTheme),
           title,
           theme: expState.pdfTheme,
           fontFamily: app.state.settings.fontFamily,
@@ -842,12 +861,13 @@ window.MorbeusViews = (function () {
 
   async function renderHistory(container, app) {
     const doc = app.activeDoc();
-    if (!doc) {
+    if (!doc || doc.isScratchpad) {
       container.innerHTML = `<section class="page-view"><div class="page-header"><h1 class="page-title">${t('histTitle')}</h1></div>
         <div class="page-body" style="display:grid;place-items:center;"><div class="card" style="padding:32px;text-align:center;">${t('histOpenFirst')}</div></div></section>`;
       return;
     }
 
+    const view = beginView(app, 'history');
     const snaps = await MorbeusAPI.listHistory(doc.path);
     if (!histState.selectedId || !snaps.some((s) => s.id === histState.selectedId)) {
       histState.selectedId = snaps[0] ? snaps[0].id : null;
@@ -858,7 +878,8 @@ window.MorbeusViews = (function () {
       diffData = await MorbeusAPI.getHistoryDiff(doc.path, histState.selectedId, doc.content);
     }
 
-    container.innerHTML = `
+    if (view.stale()) return;
+    view.paint(container, `
       <section class="page-view">
         <div class="page-header">
           <div>
@@ -866,7 +887,7 @@ window.MorbeusViews = (function () {
             <p class="page-sub">${t('histSub')}</p>
           </div>
           <form id="h-snap-form" class="topbar-group">
-            <input id="h-snap-lbl" class="input" style="width:220px;" placeholder="${t('histLabelPh')}" />
+            <input id="h-snap-lbl" aria-label="${t('histLabelPh')}" class="input" style="width:220px;" placeholder="${t('histLabelPh')}" />
             <button type="submit" class="btn-primary sm">${t('histSaveSnap')}</button>
           </form>
         </div>
@@ -913,7 +934,7 @@ window.MorbeusViews = (function () {
             `}
           </div>
         </div>
-      </section>`;
+      </section>`);
 
     container.querySelector('#h-snap-form').onsubmit = async (e) => {
       e.preventDefault();
@@ -935,5 +956,5 @@ window.MorbeusViews = (function () {
     }
   }
 
-  return { renderWelcome, renderLibrary, renderConverter, renderTodo, renderExport, renderHistory };
+  return { renderLibrary, renderConverter, renderTodo, renderExport, renderHistory };
 })();

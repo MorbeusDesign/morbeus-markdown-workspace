@@ -12,6 +12,7 @@ datas = [
     (str(ROOT / "morbeus_app" / "ui"), "morbeus_app/ui"),
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD_PARTY_LICENSES.md"), "."),
+    (str(ROOT / "licenses"), "licenses"),
 ]
 
 hiddenimports = (

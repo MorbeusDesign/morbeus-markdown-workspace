@@ -133,7 +133,7 @@ def verify_python_modules() -> None:
             assert not re.search(r"https?://(fonts\.|cdn\.|unpkg\.|jsdelivr)", txt, re.I), f"External CDN found in {f}"
 
     vendor_dir = ui_dir / "assets" / "vendor"
-    for vf in ("mermaid.min.js", "katex.min.js", "katex.min.css", "auto-render.min.js"):
+    for vf in ("mermaid.min.js", "katex.min.js", "katex.min.css"):
         assert (vendor_dir / vf).exists(), f"Missing offline vendor file: {vf}"
 
     brand_svg = ui_dir / "assets" / "brand" / "logo.svg"

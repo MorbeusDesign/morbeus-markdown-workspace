@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
+from .safety import copy_mode, load_yaml, read_document, split_frontmatter
 
 IGNORED_DIRS = {".git", "node_modules", ".morbeus", ".obsidian", ".vscode", ".venv", "__pycache__"}
 MD_EXTENSIONS = {".md", ".markdown"}
@@ -32,6 +32,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "outlineOpen": False,
     "brandName": "Morbeus Markdown Workspace",
     "customLogoPath": None,
+    "reopenFiles": False,            # False: start from the example document
+    "openFiles": [],                 # tabs open at the last close, used when reopenFiles is on
+    "activeFile": None,
     "autosaveEnabled": True,
     "autosaveDelayMs": 1000,
     "scrollSyncEnabled": True,
@@ -69,16 +72,22 @@ def resolve_unique_path(dest_dir: Path, filename: str) -> Path:
 
 
 def atomic_write_text(target: Path, content: str) -> None:
+    atomic_write_bytes(target, content.encode("utf-8"))
+
+
+def atomic_write_bytes(target: Path, data: bytes) -> None:
     """Atomic temp-file + fsync + os.replace write with Windows lock retry."""
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_name = f".{target.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     tmp_path = target.parent / tmp_name
 
     try:
-        with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(content)
+        with open(tmp_path, "wb") as fh:
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+        if target.exists():
+            copy_mode(target, tmp_path)
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
@@ -109,12 +118,11 @@ def get_app_data_dir() -> Path:
 
 
 def extract_frontmatter_and_body(raw: str) -> tuple[dict[str, Any] | None, str]:
-    match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", raw)
-    if not match:
+    raw_yaml, body = split_frontmatter(raw)
+    if raw_yaml is None:
         return None, raw
-    body = raw[match.end():]
     try:
-        parsed = yaml.safe_load(match.group(1))
+        parsed = load_yaml(raw_yaml)
         if isinstance(parsed, dict):
             return parsed, body
     except Exception:
@@ -129,7 +137,7 @@ def derive_doc_summary(
     fav_set: set[str],
 ) -> dict[str, Any] | None:
     try:
-        raw = file_path.read_text(encoding="utf-8", errors="replace")
+        raw = read_document(file_path)
         stat = file_path.stat()
     except OSError:
         return None
@@ -217,27 +225,52 @@ class MetaStore:
 
     def load(self) -> dict[str, Any]:
         if self.state_file.exists():
-            try:
-                data = json.loads(self.state_file.read_text(encoding="utf-8"))
-                settings = {**DEFAULT_SETTINGS, **(data.get("settings") or {})}
-                return {
-                    "settings": settings,
-                    "workspaces": data.get("workspaces") or [],
-                    "favorites": data.get("favorites") or [],
-                    "recentFiles": data.get("recentFiles") or [],
-                }
-            except Exception:
-                pass
+            # An unreadable (locked) file raises: it must never be mistaken for an empty state.
+            raw = self.state_file.read_text(encoding="utf-8", errors="replace")
+            state = self._parse_state(raw)
+            if state is not None:
+                return state
+            shutil.copy2(self.state_file, self.meta_dir / f"state.corrupt-{int(time.time())}.json")
+            if self.backup_file.exists():
+                state = self._parse_state(self.backup_file.read_text(encoding="utf-8", errors="replace"))
+                if state is not None:
+                    atomic_write_text(self.state_file, json.dumps(state, indent=2, ensure_ascii=False))
+                    return state
         fresh = {
             "settings": dict(DEFAULT_SETTINGS),
             "workspaces": [],
             "favorites": [],
             "recentFiles": [],
+            "looseFiles": [],
+            "hiddenFiles": [],
         }
         self.save(fresh)
         return fresh
 
+    @property
+    def backup_file(self) -> Path:
+        return self.meta_dir / "state.backup.json"
+
+    @staticmethod
+    def _parse_state(raw: str) -> dict[str, Any] | None:
+        try:
+            data = json.loads(raw)
+            return {
+                "settings": {**DEFAULT_SETTINGS, **(data.get("settings") or {})},
+                "workspaces": list(data.get("workspaces") or []),
+                "favorites": list(data.get("favorites") or []),
+                "recentFiles": list(data.get("recentFiles") or []),
+                "looseFiles": list(data.get("looseFiles") or []),  # opened on their own, outside any workspace
+                "hiddenFiles": list(data.get("hiddenFiles") or []),  # workspace files left out of the sidebar
+            }
+        except (ValueError, TypeError, AttributeError):
+            return None
+
     def save(self, state: dict[str, Any]) -> None:
+        if self.state_file.exists():
+            current = self.state_file.read_text(encoding="utf-8", errors="replace")
+            if self._parse_state(current) is not None:
+                atomic_write_text(self.backup_file, current)
         atomic_write_text(self.state_file, json.dumps(state, indent=2, ensure_ascii=False))
 
     def get_settings(self) -> dict[str, Any]:
@@ -314,8 +347,41 @@ class MetaStore:
         new_norm = str(Path(new_path).resolve())
         state = self.load()
         state["favorites"] = [new_norm if f.lower() == old_low else f for f in state["favorites"]]
-        state["recentFiles"] = [new_norm if r.lower() == old_low else r for r in state["recentFiles"]]
+        for key in ("recentFiles", "looseFiles", "hiddenFiles"):
+            state[key] = [new_norm if r.lower() == old_low else r for r in state[key]]
+        # A single file moved into a workspace now belongs to it.
+        moved_in = any(Path(ws["path"]) in Path(new_norm).parents for ws in state["workspaces"])
+        state["looseFiles"] = [f for f in state["looseFiles"] if not (moved_in and f == new_norm)]
         self.save(state)
+
+    def link_file(self, file_path: str) -> None:
+        """Show a file in the sidebar: on its own, or back in the workspace that contains it."""
+        p = Path(file_path).resolve()
+        low = str(p).lower()
+        state = self.load()
+        state["hiddenFiles"] = [f for f in state["hiddenFiles"] if f.lower() != low]
+        in_workspace = any(Path(ws["path"]) in p.parents for ws in state["workspaces"])
+        if not in_workspace and all(f.lower() != low for f in state["looseFiles"]):
+            state["looseFiles"].append(str(p))
+        self.save(state)
+
+    def unlink_file(self, file_path: str) -> None:
+        """Take a file out of the sidebar. The file on disk is not touched."""
+        p = Path(file_path).resolve()
+        low = str(p).lower()
+        state = self.load()
+        for key in ("looseFiles", "hiddenFiles", "recentFiles", "favorites"):
+            state[key] = [f for f in state[key] if f.lower() != low]
+        if any(Path(ws["path"]) in p.parents for ws in state["workspaces"]):
+            state["hiddenFiles"].append(str(p))
+        self.save(state)
+
+    def show_hidden_files(self, workspace_id: str) -> None:
+        state = self.load()
+        root = next((Path(ws["path"]) for ws in state["workspaces"] if ws["id"] == workspace_id), None)
+        if root:
+            state["hiddenFiles"] = [f for f in state["hiddenFiles"] if root not in Path(f).parents]
+            self.save(state)
 
     def get_history_root(self, workspace_root: str | None) -> Path:
         settings = self.get_settings()
@@ -334,6 +400,13 @@ class MetaStore:
         return d
 
 
+def is_real_dir(entry: Path) -> bool:
+    """Directories only: symlinks and junctions are skipped, they can loop or leave the workspace."""
+    if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()):
+        return False
+    return entry.is_dir()
+
+
 def count_workspace_md(root_dir: Path, in_archive: bool = False) -> tuple[int, int]:
     active = 0
     archived = 0
@@ -341,7 +414,7 @@ def count_workspace_md(root_dir: Path, in_archive: bool = False) -> tuple[int, i
         for entry in root_dir.iterdir():
             if entry.name in IGNORED_DIRS:
                 continue
-            if entry.is_dir():
+            if is_real_dir(entry):
                 a, ar = count_workspace_md(entry, in_archive or entry.name == "_archive")
                 active += a
                 archived += ar
@@ -377,7 +450,7 @@ def build_workspace_tree(
         if entry.name in IGNORED_DIRS:
             continue
         rel = os.path.relpath(str(entry), str(root_dir))
-        if entry.is_dir():
+        if is_real_dir(entry):
             child_arch = in_archive or entry.name == "_archive"
             children = build_workspace_tree(workspace_id, root_dir, entry, child_arch)
             nodes.append(
@@ -414,6 +487,12 @@ def build_workspace_tree(
     return nodes
 
 
+def standalone_files(state: dict[str, Any]) -> list[Path]:
+    """Files opened on their own, minus those a connected workspace already shows."""
+    roots = [Path(ws["path"]) for ws in state["workspaces"]]
+    return [p for p in map(Path, state["looseFiles"]) if not any(root in p.parents for root in roots)]
+
+
 def list_all_documents(meta: MetaStore) -> list[dict[str, Any]]:
     state = meta.load()
     fav_set = {f.lower() for f in state["favorites"]}
@@ -424,7 +503,7 @@ def list_all_documents(meta: MetaStore) -> list[dict[str, Any]]:
             for entry in directory.iterdir():
                 if entry.name in IGNORED_DIRS:
                     continue
-                if entry.is_dir():
+                if is_real_dir(entry):
                     walk(ws, entry, in_archive or entry.name == "_archive")
                 elif entry.is_file() and entry.suffix.lower() in MD_EXTENSIONS:
                     summary = derive_doc_summary(ws, entry, in_archive, fav_set)
@@ -437,6 +516,13 @@ def list_all_documents(meta: MetaStore) -> list[dict[str, Any]]:
         root = Path(ws["path"])
         if root.exists():
             walk(ws, root, False)
+
+    for file in standalone_files(state):
+        # An empty workspaceId marks a file that was opened on its own.
+        if file.is_file():
+            summary = derive_doc_summary({"id": "", "name": "", "path": str(file.parent)}, file, False, fav_set)
+            if summary:
+                docs.append(summary)
 
     docs.sort(key=lambda d: d["mtimeMs"], reverse=True)
     return docs
@@ -453,7 +539,7 @@ def search_documents(meta: MetaStore, query: str) -> list[dict[str, Any]]:
 
     for doc in docs:
         try:
-            raw = Path(doc["path"]).read_text(encoding="utf-8", errors="replace")
+            raw = read_document(Path(doc["path"]))
         except OSError:
             continue
 
@@ -495,7 +581,6 @@ def move_file_safe(source: Path, dest_dir: Path) -> Path:
     try:
         shutil.move(str(source), str(target))
     except OSError:
-        content = source.read_text(encoding="utf-8")
-        atomic_write_text(target, content)
+        atomic_write_bytes(target, source.read_bytes())
         source.unlink(missing_ok=True)
     return target

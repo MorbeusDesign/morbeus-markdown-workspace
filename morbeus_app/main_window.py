@@ -2,42 +2,35 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineProfile,
     QWebEngineSettings,
-    QWebEngineUrlRequestInfo,
-    QWebEngineUrlRequestInterceptor,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QMainWindow
 
 from .bridge import MorbeusBridge
-
-
-class OfflineRequestInterceptor(QWebEngineUrlRequestInterceptor):
-    """Strictly blocks all external network requests at runtime (100% offline, zero telemetry)."""
-
-    def interceptRequest(self, info: QWebEngineUrlRequestInfo) -> None:
-        try:
-            scheme = info.requestUrl().scheme().lower()
-            if scheme not in ("file", "qrc", "data", "blob", "about"):
-                info.block(True)
-        except Exception:
-            pass
+from .offline import OfflineRequestInterceptor
 
 
 class OfflineWebPage(QWebEnginePage):
+    """Only ever shows the bundled UI: any other page would inherit the Python bridge."""
+
+    def __init__(self, profile: QWebEngineProfile, parent, index_url: QUrl) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(profile, parent)
+        self._index_url = index_url
+
     def acceptNavigationRequest(
         self, url: QUrl, nav_type: QWebEnginePage.NavigationType, is_main_frame: bool
     ) -> bool:
-        scheme = url.scheme().lower()
-        if scheme in ("file", "qrc", "about", "data"):
+        index = self._index_url
+        if is_main_frame and (url.scheme(), url.host(), url.path()) == (index.scheme(), index.host(), index.path()):
             return True
-        if nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked and scheme in (
+        if nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked and url.scheme().lower() in (
             "http",
             "https",
             "mailto",
@@ -62,11 +55,13 @@ class MorbeusMainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(logo_svg)))
 
         self.profile = QWebEngineProfile("MorbeusOfflineProfile", self)
-        self.interceptor = OfflineRequestInterceptor(self)
+        self.bridge = MorbeusBridge(self, project_root, fonts_dir)
+        self.interceptor = OfflineRequestInterceptor(self, self.bridge.trusted_hosts)
         self.profile.setUrlRequestInterceptor(self.interceptor)
 
         self.view = QWebEngineView(self)
-        self.page = OfflineWebPage(self.profile, self.view)
+        index_url = QUrl.fromLocalFile(str((ui_dir / "index.html").resolve()))
+        self.page = OfflineWebPage(self.profile, self.view, index_url)
         self.view.setPage(self.page)
 
         settings = self.page.settings()
@@ -74,8 +69,9 @@ class MorbeusMainWindow(QMainWindow):
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
 
-        self.bridge = MorbeusBridge(self, project_root, fonts_dir)
         self.channel = QWebChannel(self.page)
         self.channel.registerObject("morbeusBridge", self.bridge)
         self.page.setWebChannel(self.channel)
@@ -85,17 +81,37 @@ class MorbeusMainWindow(QMainWindow):
         custom_logo = saved_settings.get("customLogoPath")
         if custom_logo and Path(custom_logo).exists():
             self.setWindowIcon(QIcon(str(custom_logo)))
-        self.apply_ui_scale(int(saved_settings.get("uiScale", 108)))
+        self._ui_scale = int(saved_settings.get("uiScale", 100))
+        self.apply_ui_scale(self._ui_scale)
+        self.page.loadFinished.connect(lambda _ok: self.apply_ui_scale(self._ui_scale))
 
-        index_html = ui_dir / "index.html"
-        self.view.load(QUrl.fromLocalFile(str(index_html.resolve())))
+        self._close_approved = False
+        self._close_watchdog = QTimer(self)
+        self._close_watchdog.setSingleShot(True)
+        self._close_watchdog.timeout.connect(self.approve_close)
+
+        self.view.load(index_url)
         self.setCentralWidget(self.view)
 
     def apply_ui_scale(self, percent: int) -> None:
         clamped = max(90, min(150, percent))
+        self._ui_scale = clamped
         self.view.setZoomFactor(clamped / 100.0)
 
+    def acknowledge_close(self) -> None:
+        """The UI is alive and is saving (or asking the user): wait for it as long as needed."""
+        self._close_watchdog.stop()
+
+    def approve_close(self) -> None:
+        self._close_approved = True
+        self.close()
+
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        if not self._close_approved:
+            event.ignore()
+            self._close_watchdog.start(3000)  # only fires when the UI cannot answer at all
+            self.page.runJavaScript("window.MorbeusApp && window.MorbeusApp.requestClose()")
+            return
         self.profile.setUrlRequestInterceptor(None)
         self.bridge.shutdown()
         super().closeEvent(event)

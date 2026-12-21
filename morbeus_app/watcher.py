@@ -8,6 +8,7 @@ from typing import Callable
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
+from .safety import read_document
 from .storage import IGNORED_DIRS, MD_EXTENSIONS, sha256_text
 
 
@@ -44,7 +45,7 @@ class _WorkspaceHandler(FileSystemEventHandler):
         if not p.exists():
             return
         try:
-            content = p.read_text(encoding="utf-8", errors="replace")
+            content = read_document(p)
             stat = p.stat()
             content_hash = sha256_text(content)
         except OSError:

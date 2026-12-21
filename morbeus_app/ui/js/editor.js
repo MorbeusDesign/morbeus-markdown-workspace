@@ -27,6 +27,8 @@ window.MorbeusEditor = (function () {
   let findQuery = '';
   let replaceQuery = '';
   let mermaidRunId = 0;
+  let renderSeq = 0;
+  const mermaidCache = new Map();
 
   function esc(s) {
     return String(s || '')
@@ -42,63 +44,215 @@ window.MorbeusEditor = (function () {
     document.querySelectorAll('.dropdown-menu').forEach((m) => m.classList.add('hidden'));
   }
 
-  function enhancePreviewRichMedia(editorialEl, theme) {
-    if (!editorialEl) return;
-
-    if (typeof window.renderMathInElement === 'function') {
-      try {
-        window.renderMathInElement(editorialEl, {
-          delimiters: [
-            { left: '$$', right: '$$', display: true },
-            { left: '$', right: '$', display: false },
-            { left: '\\(', right: '\\)', display: false },
-            { left: '\\[', right: '\\]', display: true },
-          ],
-          throwOnError: false,
-          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
-        });
-      } catch (_) {}
+  /** While typing: at most one update per frame, or after a pause in very long documents. */
+  let gutterFrame = 0;
+  let gutterTimer = null;
+  function scheduleGutter(textarea, gutter) {
+    cancelAnimationFrame(gutterFrame);
+    clearTimeout(gutterTimer);
+    if (measured.lines.length > 3000) {
+      gutterTimer = setTimeout(() => updateGutter(textarea, gutter), 250);
+      return;
     }
+    gutterFrame = requestAnimationFrame(() => updateGutter(textarea, gutter));
+  }
 
+  /** Mermaid output is untrusted: parse it inertly and drop anything that could run or load. */
+  function sanitizeSvg(markup) {
+    const parsed = new DOMParser().parseFromString(markup, 'text/html');
+    parsed.querySelectorAll('script, iframe, object, embed, link, meta, base, form, input, button, audio, video').forEach((el) => el.remove());
+    parsed.querySelectorAll('*').forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        const value = attr.value.trim();
+        const isLink = name === 'href' || name === 'xlink:href' || name === 'src' || name === 'srcset' || name === 'action';
+        const safeLink = value.startsWith('#') || (el.tagName.toLowerCase() === 'a' && /^(https?:|mailto:)/i.test(value));
+        if (name.startsWith('on') || (isLink && !safeLink)) el.removeAttribute(attr.name);
+      }
+    });
+    const svg = parsed.querySelector('svg');
+    return svg ? svg.outerHTML : '';
+  }
+
+  async function renderMermaid(code, theme) {
+    const key = `${theme}\n${code}`;
+    if (mermaidCache.has(key)) return mermaidCache.get(key);
+    window.mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      theme: theme === 'dark' ? 'dark' : 'default',
+      fontFamily: 'Inter, Segoe UI, sans-serif',
+    });
+    const { svg } = await window.mermaid.render(`mmd-${++mermaidRunId}`, code);
+    const clean = sanitizeSvg(svg);
+    if (mermaidCache.size > 60) mermaidCache.clear();
+    mermaidCache.set(key, clean);
+    return clean;
+  }
+
+  function renderMath(tex, displayMode, output = 'htmlAndMathml') {
+    return window.katex.renderToString(tex, { displayMode, output, throwOnError: false, trust: false, maxExpand: 500 });
+  }
+
+  /** Typeset math and diagrams inside `root`. Resolves when everything is ready. */
+  async function enhancePreviewRichMedia(root, theme) {
+    if (!root) return;
+    if (window.katex) {
+      root.querySelectorAll('.math:not([data-ready])').forEach((node) => {
+        node.innerHTML = renderMath(node.textContent.trim(), node.tagName === 'DIV');
+        node.dataset.ready = '1';
+      });
+    }
     if (window.mermaid) {
-      const blocks = editorialEl.querySelectorAll('.mermaid');
-      if (blocks.length > 0) {
+      for (const node of root.querySelectorAll('.mermaid')) {
+        if (node.dataset.source === undefined) node.dataset.source = node.textContent;
+        if (node.dataset.theme === theme) continue;
         try {
-          window.mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'loose',
-            suppressErrorRendering: true,
-            theme: theme === 'dark' ? 'dark' : 'default',
-            fontFamily: 'Inter, Segoe UI, sans-serif',
-          });
-          const runId = ++mermaidRunId;
-          blocks.forEach((node, idx) => {
-            const code = node.dataset.source || node.textContent || '';
-            node.dataset.source = code;
-            const svgId = `mmd-${runId}-${idx}`;
-            window.mermaid
-              .render(svgId, code)
-              .then((res) => {
-                if (runId === mermaidRunId && res && res.svg) {
-                  node.innerHTML = res.svg;
-                }
-              })
-              .catch(() => {
-                // Keep clean code fallback without flashing Mermaid's red bomb SVG
-              });
-          });
-        } catch (_) {}
+          node.innerHTML = await renderMermaid(node.dataset.source, theme);
+          node.dataset.theme = theme;
+        } catch (_) {
+          node.textContent = node.dataset.source; // invalid diagram: keep its source readable
+        }
       }
     }
   }
 
+  /** Fully rendered HTML (diagrams and formulas included) for the PDF exporter. */
+  async function renderForPdf(html, theme) {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    await enhancePreviewRichMedia(host, theme);
+    return host.innerHTML;
+  }
+
+  /** Replace diagram and math placeholders in exported HTML source, leaving the rest byte-identical. */
+  async function enrichExportHtml(source, theme) {
+    const decode = (s) => new DOMParser().parseFromString(s, 'text/html').documentElement.textContent;
+    let out = source.replace(/<(span|div) class="math (inline|block)">([\s\S]*?)<\/\1>/g, (_m, tag, kind, tex) =>
+      `<${tag} class="math ${kind}">${renderMath(decode(tex).trim(), tag === 'div', 'mathml')}</${tag}>`);
+    const blocks = Array.from(out.matchAll(/<pre><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/g));
+    for (const [block, code] of blocks) {
+      try {
+        const svg = await renderMermaid(decode(code), theme);
+        if (svg) out = out.replace(block, () => `<figure class="mermaid">${svg}</figure>`);
+      } catch (_) { /* invalid diagram: keep the code block */ }
+    }
+    return out;
+  }
+
+  /**
+   * Height of every source line as the textarea wraps it. A hidden copy of the text is laid out with
+   * the same font and width; only the lines that changed since the last call are measured again.
+   */
+  let measured = { key: '', lines: [], heights: [] };
+  function measureLineHeights(textarea) {
+    const cs = getComputedStyle(textarea);
+    const width = textarea.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const key = [width, cs.fontFamily, cs.fontSize, cs.lineHeight, cs.letterSpacing, cs.tabSize].join('|');
+    const lines = textarea.value.split('\n');
+    const old = measured.key === key ? measured : { lines: [], heights: [] };
+    const shared = Math.min(lines.length, old.lines.length);
+    let head = 0;
+    while (head < shared && lines[head] === old.lines[head]) head += 1;
+    let tail = 0;
+    while (tail < shared - head && lines[lines.length - 1 - tail] === old.lines[old.lines.length - 1 - tail]) tail += 1;
+
+    const probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:absolute;top:0;left:-99999px;visibility:hidden;contain:layout;';
+    Object.assign(probe.style, {
+      width: `${width}px`, fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, lineHeight: cs.lineHeight,
+      letterSpacing: cs.letterSpacing, tabSize: cs.tabSize, fontFeatureSettings: cs.fontFeatureSettings,
+      fontVariantLigatures: cs.fontVariantLigatures, whiteSpace: cs.whiteSpace, overflowWrap: cs.overflowWrap, wordBreak: cs.wordBreak,
+    });
+    for (const line of lines.slice(head, lines.length - tail)) {
+      const row = document.createElement('div');
+      row.textContent = line || '\u200b';
+      probe.appendChild(row);
+    }
+    document.body.appendChild(probe);
+    const fresh = Array.from(probe.children, (row) => row.getBoundingClientRect().height);
+    probe.remove();
+    measured = { key, lines, heights: [...old.heights.slice(0, head), ...fresh, ...(tail ? old.heights.slice(-tail) : [])] };
+    return measured.heights;
+  }
+
   function updateGutter(textarea, gutter) {
-    if (!gutter) return;
-    const count = Math.max(1, textarea.value.split('\n').length);
-    const nums = [];
-    for (let i = 1; i <= count; i++) nums.push(i);
-    gutter.textContent = nums.join('\n');
+    if (!gutter || !textarea.clientWidth) return;
+    const hidden = gutter.classList.contains('hidden');
+    if (hidden && measured.lines.length > 3000) return;
+    const heights = measureLineHeights(textarea);
+    if (hidden) return;
+    if (!gutter.firstElementChild) gutter.textContent = '';
+    while (gutter.childElementCount > heights.length) gutter.lastElementChild.remove();
+    const rows = Array.from(gutter.children);
+    const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight);
+    const added = document.createDocumentFragment();
+    heights.forEach((h, i) => {
+      const row = rows[i] || added.appendChild(document.createElement('div'));
+      if (!rows[i]) row.textContent = i + 1;
+      if (row.rowHeight !== h) { row.rowHeight = h; row.style.height = `${h}px`; }
+      const wraps = Math.max(0, Math.round(h / lineHeight) - 1);
+      if ((row.wraps || 0) !== wraps) {
+        // A long line goes on below: mark each continuation, so the gap does not look like a missing number.
+        row.wraps = wraps;
+        row.innerHTML = `${i + 1}${'<span class="wrap-mark">↪</span>'.repeat(wraps)}`;
+      }
+    });
+    gutter.appendChild(added);
     gutter.scrollTop = textarea.scrollTop;
+  }
+
+  /** Position of each source line inside the textarea content; the last entry is the end of the text. */
+  function lineTops(textarea) {
+    const tops = [parseFloat(getComputedStyle(textarea).paddingTop)];
+    measureLineHeights(textarea).forEach((h, i) => tops.push(tops[i] + h));
+    return tops;
+  }
+
+  /** Fractional line number (from 1) found at a vertical position. */
+  function lineAt(tops, y) {
+    let lo = 0;
+    let hi = tops.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (tops[mid] <= y) lo = mid; else hi = mid - 1;
+    }
+    return lo + 1 + Math.max(0, Math.min(1, (y - tops[lo]) / (tops[lo + 1] - tops[lo])));
+  }
+
+  function topOfLine(tops, line) {
+    const i = Math.max(0, Math.min(tops.length - 2, Math.floor(line) - 1));
+    return tops[i] + Math.max(0, Math.min(1, line - 1 - i)) * (tops[i + 1] - tops[i]);
+  }
+
+  /** The text wraps differently after a change of width or zoom: keep the same line at the top. */
+  function relayoutKeepingPosition(textarea, gutter) {
+    if (!textarea.clientWidth) return;
+    const y = textarea.scrollTop;
+    const known = y > 0 && measured.key && measured.lines.join('\n') === textarea.value;
+    let line = 0;
+    if (known) {
+      const pad = parseFloat(getComputedStyle(textarea).paddingTop);
+      const old = [pad];
+      measured.heights.forEach((h, i) => old.push(old[i] + h));
+      line = lineAt(old, y + pad);
+    }
+    const before = measured.key;
+    updateGutter(textarea, gutter);
+    if (known && measured.key !== before) {
+      const tops = lineTops(textarea);
+      textarea.scrollTop = topOfLine(tops, line) - tops[0];
+      gutter.scrollTop = textarea.scrollTop;
+    }
+  }
+
+  /** Pane widths: the outline takes its space from the preview, so the text being edited does not move. */
+  function editorBasis(ratio) {
+    const outline = document.getElementById('outline-panel');
+    const taken = outline ? outline.offsetWidth : 0;
+    return `0 0 max(${ratio}%, min(calc(${ratio}% + ${(ratio / 100) * taken}px), calc(100% - 320px)))`;
   }
 
   function buildPreviewAnchors(previewEl) {
@@ -122,46 +276,42 @@ window.MorbeusEditor = (function () {
     return anchors;
   }
 
+  /**
+   * Scroll sync. The reference point slides from the top edge (start of the document) to the bottom
+   * edge (end of the document), so both panes show the same line and reach both ends together.
+   */
+  function syncPoints(textarea, previewEl) {
+    const anchors = buildPreviewAnchors(previewEl);
+    anchors.push({ line: textarea.value.split('\n').length + 1, top: previewEl.scrollHeight });
+    return anchors;
+  }
+
+  function interpolate(points, from, to, value) {
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
+      if (value >= a[from] && value <= b[from]) {
+        return a[to] + ((value - a[from]) / Math.max(0.0001, b[from] - a[from])) * (b[to] - a[to]);
+      }
+    }
+    return points[points.length - 1][to];
+  }
+
   function syncEditorToPreview(textarea, previewEl) {
     const maxE = textarea.scrollHeight - textarea.clientHeight;
     const maxP = previewEl.scrollHeight - previewEl.clientHeight;
     if (maxE <= 1 || maxP <= 1) return;
-    const totalLines = Math.max(1, textarea.value.split('\n').length);
-    const ratio = textarea.scrollTop / maxE;
-    const currentLine = 1 + ratio * (totalLines - 1);
-    const anchors = buildPreviewAnchors(previewEl);
-    anchors.push({ line: totalLines + 1, top: maxP });
-
-    for (let i = 0; i < anchors.length - 1; i++) {
-      const a = anchors[i], b = anchors[i + 1];
-      if (currentLine >= a.line && currentLine <= b.line) {
-        const t = (currentLine - a.line) / Math.max(0.0001, b.line - a.line);
-        previewEl.scrollTop = Math.max(0, Math.min(maxP, a.top + t * (b.top - a.top)));
-        return;
-      }
-    }
-    previewEl.scrollTop = ratio * maxP;
+    const line = lineAt(lineTops(textarea), (textarea.scrollTop / maxE) * textarea.scrollHeight);
+    previewEl.scrollTop = (interpolate(syncPoints(textarea, previewEl), 'line', 'top', line) / previewEl.scrollHeight) * maxP;
   }
 
   function syncPreviewToEditor(previewEl, textarea) {
     const maxE = textarea.scrollHeight - textarea.clientHeight;
     const maxP = previewEl.scrollHeight - previewEl.clientHeight;
     if (maxE <= 1 || maxP <= 1) return;
-    const totalLines = Math.max(1, textarea.value.split('\n').length);
-    const anchors = buildPreviewAnchors(previewEl);
-    anchors.push({ line: totalLines, top: maxP });
-
-    const y = previewEl.scrollTop;
-    for (let i = 0; i < anchors.length - 1; i++) {
-      const a = anchors[i], b = anchors[i + 1];
-      if (y >= a.top && y <= b.top) {
-        const t = (y - a.top) / Math.max(0.0001, b.top - a.top);
-        const targetLine = a.line + t * (b.line - a.line);
-        textarea.scrollTop = Math.max(0, Math.min(maxE, ((targetLine - 1) / Math.max(1, totalLines - 1)) * maxE));
-        return;
-      }
-    }
-    textarea.scrollTop = (y / maxP) * maxE;
+    const ratio = previewEl.scrollTop / maxP;
+    if (ratio <= 0 || ratio >= 0.999) { textarea.scrollTop = ratio <= 0 ? 0 : maxE; return; }
+    const line = interpolate(syncPoints(textarea, previewEl), 'top', 'line', ratio * previewEl.scrollHeight);
+    textarea.scrollTop = (topOfLine(lineTops(textarea), line) / textarea.scrollHeight) * maxE;
   }
 
   function wrapSelection(textarea, prefix, suffix, placeholder, onInput) {
@@ -197,12 +347,14 @@ window.MorbeusEditor = (function () {
     const rect = textarea.getBoundingClientRect();
     const menu = document.createElement('div');
     menu.className = 'slash-menu';
+    menu.setAttribute('role', 'menu');
     menu.style.left = `${Math.min(window.innerWidth - 290, rect.left + 48)}px`;
     menu.style.top = `${Math.min(window.innerHeight - 360, rect.top + 80)}px`;
 
     getSlashItems().forEach((item, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
       btn.className = 'slash-item' + (idx === 0 ? ' active' : '');
       btn.innerHTML = `<span>${esc(item.label)}</span><span class="hint">${esc(item.hint)}</span>`;
       btn.onclick = () => { closeFloatingMenus(); insertSnippet(textarea, item.insert, onInput, true); };
@@ -210,6 +362,36 @@ window.MorbeusEditor = (function () {
     });
     document.body.appendChild(menu);
     slashEl = menu;
+  }
+
+  /** Arrow keys, Enter and Tab drive the open slash menu while the caret stays in the text. */
+  function handleSlashKey(e) {
+    if (!slashEl) return false;
+    const items = Array.from(slashEl.querySelectorAll('.slash-item'));
+    const current = items.findIndex((el) => el.classList.contains('active'));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const next = (current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach((el, i) => el.classList.toggle('active', i === next));
+      items[next].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      items[Math.max(0, current)].click();
+    } else {
+      return false;
+    }
+    e.preventDefault();
+    return true;
+  }
+
+  /** Update the save button and tab markers without rebuilding the editor. */
+  function syncSaveState(app) {
+    const doc = app.activeDoc();
+    const label = document.querySelector('#btn-save span');
+    if (label && doc) label.textContent = doc.isScratchpad ? t('saveMd') : doc.dirty ? t('save') : t('saved');
+    document.querySelectorAll('.doc-tab').forEach((el) => {
+      const tab = app.findTab(el.dataset.tabPath);
+      const name = el.querySelector('.doc-tab-name');
+      if (tab && name) name.textContent = `${tab.dirty ? '● ' : ''}${tab.name}`;
+    });
   }
 
   function openSelectionPill(textarea, clientX, clientY, onInput) {
@@ -267,6 +449,8 @@ window.MorbeusEditor = (function () {
 
     const gutter = document.getElementById('line-gutter');
     if (gutter) gutter.classList.toggle('hidden', !s.lineNumbers);
+    const source = document.getElementById('md-textarea');
+    if (gutter && source) relayoutKeepingPosition(source, gutter);
 
     const outlineEl = document.getElementById('outline-panel');
     const showOutline = Boolean(s.outlineOpen) && s.editorLayout !== 'focus';
@@ -290,7 +474,7 @@ window.MorbeusEditor = (function () {
         resizer.classList.add('hidden');
       } else {
         paneEd.classList.remove('hidden');
-        paneEd.style.flex = `0 0 ${s.splitRatio || 50}%`;
+        paneEd.style.flex = editorBasis(s.splitRatio || 50);
         panePr.classList.remove('hidden');
         panePr.style.flex = '1 1 0';
         resizer.classList.remove('hidden');
@@ -330,6 +514,11 @@ window.MorbeusEditor = (function () {
 
   function render(container, app) {
     closeFloatingMenus();
+    const previous = document.getElementById('md-textarea');
+    if (previous && previous.boundDoc) {
+      previous.boundDoc.caret = { start: previous.selectionStart, end: previous.selectionEnd, top: previous.scrollTop };
+    }
+    const hadFocus = previous && document.activeElement === previous;
     const doc = app.activeDoc();
     if (!doc) { app.ensureScratchpadOpen(); return; }
     const s = app.state.settings;
@@ -346,8 +535,7 @@ window.MorbeusEditor = (function () {
       </div>`;
     }).join('');
 
-    const conflict = app.state.conflict && app.state.conflict.filePath.toLowerCase() === doc.path.toLowerCase()
-      ? app.state.conflict : null;
+    const conflict = doc.conflict || null;
     const conflictHtml = conflict
       ? `<div class="conflict-bar" role="alert">
           <span>${conflict.kind === 'unlink' ? t('conflictUnlink') : t('conflictChange')}</span>
@@ -417,7 +605,7 @@ window.MorbeusEditor = (function () {
             <button type="button" class="zoom-btn" id="btn-zoom-out">A−</button>
             <span class="zoom-readout" id="zoom-readout">${s.editorZoom || 100}%</span>
             <button type="button" class="zoom-btn" id="btn-zoom-in">A+</button>
-            <button type="button" class="zoom-btn ${s.zoomLinked ? '' : 'active'}" id="btn-zoom-link">
+            <button type="button" class="zoom-btn ${s.zoomLinked ? '' : 'active'}" id="btn-zoom-link" title="${t('zoomLink')}">
               ${s.zoomLinked ? Icons.linkChain() : Icons.unlinkChain()}
             </button>
           </div>
@@ -430,13 +618,13 @@ window.MorbeusEditor = (function () {
       </div>
 
       ${findOpen ? `<div class="find-bar">
-        <input id="find-in" class="input" style="max-width:240px;" placeholder="${t('findPlaceholder')}" value="${esc(findQuery)}" />
-        <input id="repl-in" class="input" style="max-width:220px;" placeholder="${t('replacePlaceholder')}" value="${esc(replaceQuery)}" />
+        <input id="find-in" aria-label="${t('findPlaceholder')}" class="input" style="max-width:240px;" placeholder="${t('findPlaceholder')}" value="${esc(findQuery)}" />
+        <input id="repl-in" aria-label="${t('replacePlaceholder')}" class="input" style="max-width:220px;" placeholder="${t('replacePlaceholder')}" value="${esc(replaceQuery)}" />
         <button type="button" id="find-next" class="btn-outline sm">${t('findNext')}</button>
         <button type="button" id="repl-one" class="btn-outline sm">${t('replaceOne')}</button>
         <button type="button" id="repl-all" class="btn-primary sm">${t('replaceAll')}</button>
         <span id="find-count" class="chip"></span>
-        <button type="button" id="find-close" class="icon-btn" style="margin-left:auto;">${Icons.close()}</button>
+        <button type="button" id="find-close" title="${t('close')}" class="icon-btn" style="margin-left:auto;">${Icons.close()}</button>
       </div>` : ''}
 
       <div id="editor-drawer" class="${app.state.drawerOpen ? '' : 'hidden'}" style="padding:0 20px;background:var(--bg-panel);border-bottom:1px solid var(--border-subtle);max-height:36vh;overflow-y:auto;"></div>
@@ -460,7 +648,7 @@ window.MorbeusEditor = (function () {
             </div>
           </div>
 
-          <div class="split-resizer" id="split-resizer" title="${t('resizerTip')}"></div>
+          <div class="split-resizer" id="split-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${t('resizerTip')}" title="${t('resizerTip')}"></div>
 
           <div class="pane pane-preview" id="pane-preview">
             <div class="pane-mini-header ${s.zoomLinked ? 'hidden' : ''}" id="pr-mini-hdr">
@@ -488,11 +676,29 @@ window.MorbeusEditor = (function () {
     const outlineEl = container.querySelector('#outline-panel');
 
     textarea.value = doc.content;
+    textarea.boundDoc = doc;
     updateGutter(textarea, gutter);
+    // Wrapping changes with the split position, the window size and the font.
+    const resized = new ResizeObserver(() => {
+      relayoutKeepingPosition(textarea, gutter);
+      if (!app.state.settings.scrollSyncEnabled) return;
+      holdSync('editor', 150); // the editor leads: the preview must not pull it elsewhere
+      syncEditorToPreview(textarea, previewScroll);
+    });
+    resized.observe(textarea);
+    resized.observe(previewScroll);
+    document.fonts.ready.then(() => { measured.key = ''; updateGutter(textarea, gutter); });
     editorialDoc.innerHTML = (doc.rendered && doc.rendered.html) || '';
     syncInPlace(app);
 
+    const holdSync = (driver, ms) => {
+      syncDriver = driver;
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => { syncDriver = null; }, ms);
+    };
+
     const jumpToHeading = (line, hid) => {
+      holdSync('jump', 800); // both panes go to the heading by themselves
       jumpTextareaToLine(textarea, line);
       if (previewScroll && hid) {
         const target = previewScroll.querySelector(`#${CSS.escape(hid)}`);
@@ -516,8 +722,6 @@ window.MorbeusEditor = (function () {
         insertDrop.classList.remove('hidden');
       }
     };
-    const onDocClick = () => insertDrop.classList.add('hidden');
-    document.addEventListener('click', onDocClick);
 
     // Tabs
     container.querySelectorAll('.doc-tab').forEach((el) => {
@@ -580,15 +784,16 @@ window.MorbeusEditor = (function () {
     container.querySelector('#btn-find-toggle').onclick = () => { findOpen = !findOpen; app.renderCurrentView(); };
 
     const handleTextUpdate = (nextText) => {
-      app.updateDraftContent(nextText);
-      updateGutter(textarea, gutter);
-      const saveSpan = container.querySelector('#btn-save span');
-      if (saveSpan) saveSpan.textContent = doc.isScratchpad ? t('saveMd') : doc.dirty ? t('save') : t('saved');
+      app.updateDraftContent(nextText, doc);
+      scheduleGutter(textarea, gutter);
+      syncSaveState(app);
 
       clearTimeout(renderTimer);
       renderTimer = setTimeout(async () => {
+        const seq = ++renderSeq;
         try {
           const res = await MorbeusAPI.renderMarkdown(nextText, doc.isScratchpad ? '' : doc.path);
+          if (seq !== renderSeq) return; // a newer edit is already being rendered
           doc.rendered = res.rendered;
           doc.frontmatter = res.frontmatter;
           doc.issues = res.issues;
@@ -641,7 +846,7 @@ window.MorbeusEditor = (function () {
       container.querySelector('#repl-all').onclick = () => {
         if (!findQuery) return;
         const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        textarea.value = textarea.value.replace(new RegExp(escaped, 'gi'), replaceQuery);
+        textarea.value = textarea.value.replace(new RegExp(escaped, 'gi'), () => replaceQuery);
         handleTextUpdate(textarea.value);
         updateMatches();
         app.toast(t('toastReplacedAll'));
@@ -684,6 +889,7 @@ window.MorbeusEditor = (function () {
 
     textarea.addEventListener('keydown', (e) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (handleSlashKey(e)) return;
       if (e.key === 'Escape') { closeFloatingMenus(); return; }
       if (e.key === 'Tab') { e.preventDefault(); insertSnippet(textarea, '  ', handleTextUpdate); return; }
       if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); wrapSelection(textarea, '**', '**', t('phBold'), handleTextUpdate); }
@@ -701,19 +907,15 @@ window.MorbeusEditor = (function () {
 
     textarea.addEventListener('scroll', () => {
       gutter.scrollTop = textarea.scrollTop;
-      if (!app.state.settings.scrollSyncEnabled || syncDriver === 'preview') return;
-      syncDriver = 'editor';
+      if (!app.state.settings.scrollSyncEnabled || (syncDriver && syncDriver !== 'editor')) return;
+      holdSync('editor', 90);
       syncEditorToPreview(textarea, previewScroll);
-      clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => { syncDriver = null; }, 90);
     });
 
     previewScroll.addEventListener('scroll', () => {
-      if (!app.state.settings.scrollSyncEnabled || syncDriver === 'editor') return;
-      syncDriver = 'preview';
+      if (!app.state.settings.scrollSyncEnabled || (syncDriver && syncDriver !== 'preview')) return;
+      holdSync('preview', 90);
       syncPreviewToEditor(previewScroll, textarea);
-      clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => { syncDriver = null; }, 90);
     });
 
     previewScroll.addEventListener('click', (e) => {
@@ -726,22 +928,10 @@ window.MorbeusEditor = (function () {
           const lines = doc.content.split('\n');
           const idx = ln - 1;
           if (lines[idx]) {
-            if (/- \[ \]/.test(lines[idx])) lines[idx] = lines[idx].replace(/- \[ \]/, '- [x]');
-            else if (/- \[[xX]\]/.test(lines[idx])) lines[idx] = lines[idx].replace(/- \[[xX]\]/, '- [ ]');
+            lines[idx] = lines[idx].replace(/((?:[-*+]|\d+[.)])\s+)\[([ xX])\]/, (_m, lead, mark) => `${lead}[${mark === ' ' ? 'x' : ' '}]`);
             textarea.value = lines.join('\n');
             handleTextUpdate(textarea.value);
           }
-        }
-        return;
-      }
-      const a = e.target.closest('a');
-      if (a) {
-        const href = a.getAttribute('href') || '';
-        if (/^(https?:\/\/|mailto:)/i.test(href)) { e.preventDefault(); MorbeusAPI.openExternalUrl(href); }
-        else if (href.startsWith('#')) {
-          e.preventDefault();
-          const dest = previewScroll.querySelector(`#${CSS.escape(href.slice(1))}`);
-          if (dest) dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }
     });
@@ -751,20 +941,28 @@ window.MorbeusEditor = (function () {
     const splitCont = container.querySelector('#split-container');
     const paneEd = container.querySelector('#pane-editor');
     resizer.ondblclick = () => app.updateSettings({ splitRatio: 50 });
+    resizer.onkeydown = (e) => {
+      const step = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0;
+      if (!step) return;
+      e.preventDefault();
+      app.updateSettings({ splitRatio: Math.max(22, Math.min(78, (app.state.settings.splitRatio || 50) + step)) });
+    };
     resizer.onmousedown = (startEvt) => {
       startEvt.preventDefault();
       resizer.classList.add('dragging');
       const onMove = (ev) => {
         const rect = splitCont.getBoundingClientRect();
-        const pct = Math.max(22, Math.min(78, ((ev.clientX - rect.left) / rect.width) * 100));
-        paneEd.style.flex = `0 0 ${pct}%`;
+        const total = rect.width + outlineEl.offsetWidth;
+        const pct = Math.max(22, Math.min(78, ((ev.clientX - rect.left) / total) * 100));
+        paneEd.style.flex = editorBasis(pct);
       };
       const onUp = (ev) => {
         resizer.classList.remove('dragging');
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
         const rect = splitCont.getBoundingClientRect();
-        const pct = Math.round(Math.max(22, Math.min(78, ((ev.clientX - rect.left) / rect.width) * 100)));
+        const total = rect.width + outlineEl.offsetWidth;
+        const pct = Math.round(Math.max(22, Math.min(78, ((ev.clientX - rect.left) / total) * 100)));
         app.updateSettings({ splitRatio: pct });
       };
       window.addEventListener('mousemove', onMove);
@@ -774,6 +972,10 @@ window.MorbeusEditor = (function () {
     if (app.state.pendingJumpLine) {
       jumpTextareaToLine(textarea, app.state.pendingJumpLine);
       app.state.pendingJumpLine = null;
+    } else if (doc.caret) {
+      textarea.setSelectionRange(doc.caret.start, doc.caret.end);
+      textarea.scrollTop = doc.caret.top;
+      if (hadFocus) textarea.focus({ preventScroll: true });
     }
   }
 
@@ -791,8 +993,8 @@ window.MorbeusEditor = (function () {
     for (let i = 0; i < target - 1; i++) offset += lines[i].length + 1;
     textarea.focus();
     textarea.setSelectionRange(offset, offset);
-    const maxS = textarea.scrollHeight - textarea.clientHeight;
-    textarea.scrollTop = Math.max(0, ((target - 1) / Math.max(1, lines.length - 1)) * maxS);
+    const tops = lineTops(textarea);
+    textarea.scrollTop = Math.max(0, topOfLine(tops, target) - 24);
   }
 
   function renderDrawer(drawerEl, doc, app, onJump) {
@@ -834,20 +1036,18 @@ window.MorbeusEditor = (function () {
         date: drawerEl.querySelector('#fm-date').value,
         tags: drawerEl.querySelector('#fm-tags').value.split(',').map((t) => t.trim()).filter(Boolean),
         excerpt: drawerEl.querySelector('#fm-excerpt').value,
-        extra: f.extra || {},
       };
-      const updated = await MorbeusAPI.applyFrontmatter(doc.content, nextFields);
-      doc.content = updated;
-      doc.dirty = updated !== doc.savedContent;
-      const res = await MorbeusAPI.renderMarkdown(updated, doc.isScratchpad ? '' : doc.path);
-      doc.rendered = res.rendered;
-      doc.frontmatter = res.frontmatter;
-      doc.issues = res.issues;
+      await app.setDocContent(doc, await MorbeusAPI.applyFrontmatter(doc.content, nextFields));
       app.renderCurrentView();
       app.toast(t('toastFmUpdated'));
     };
     drawerEl.querySelectorAll('[data-jump-line]').forEach((b) => { b.onclick = () => onJump(parseInt(b.dataset.jumpLine, 10)); });
   }
 
-  return { render, syncInPlace, closeFloatingMenus };
+  document.addEventListener('click', () => {
+    const drop = document.getElementById('insert-dropdown');
+    if (drop) drop.classList.add('hidden');
+  });
+
+  return { render, syncInPlace, syncSaveState, closeFloatingMenus, enhancePreviewRichMedia, renderForPdf, enrichExportHtml };
 })();
