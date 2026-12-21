@@ -500,11 +500,20 @@ def outline(e: Env) -> None:
     settled()
     e.js("document.getElementById('md-textarea').scrollTop=2000")
     before = settled()
+    # Records who moves the editor, so that a failure on another machine explains itself.
+    e.js("""(()=>{const d=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');window.__moves=[];
+      Object.defineProperty(Element.prototype,'scrollTop',{configurable:true,get(){return d.get.call(this)},set(v){const from=d.get.call(this);d.set.call(this,v);
+        if(this.id==='md-textarea'||this.id==='line-gutter')__moves.push([this.id,from,v,this.clientWidth,new Error().stack.split('\\n').slice(2,5).map(x=>x.trim().split(' ')[1]).join('<')])}});
+      document.addEventListener('scroll',(ev)=>__moves.push(['scroll '+ev.target.id,ev.target.scrollTop]),true)})()""")
+    place = "(t=>[t.scrollTop,t.scrollHeight,t.clientHeight,document.getElementById('line-gutter').scrollTop,document.getElementById('line-gutter').scrollHeight].join())(document.getElementById('md-textarea'))"
+    start = e.js(place)
     for state in ("opening", "closing"):
         e.click("#btn-outline")
         e.wait(0.3)
         after = settled()
         e.check(f"split: {state} it does not rewrap or move the text (line, width: {before} -> {after})", after == before)
+        if after != before:
+            print("  [FAIL] details", start, "->", e.js(place), e.js("JSON.stringify(__moves)"), flush=True)
     # Scroll events that do not come from the user must not drag the editor (they arrive late on slow machines).
     drag = """const t=document.getElementById('md-textarea'),p=document.getElementById('preview-scroll'),wait=(ms)=>new Promise(r=>setTimeout(r,ms));
       let worst=0;for(const y of [700,1500,2000,2700,3300]){t.scrollTop=y;await wait(250);const from=t.scrollTop;%s;await wait(120);worst=Math.max(worst,Math.abs(t.scrollTop-from));%s;await wait(250)}return worst"""
@@ -615,6 +624,10 @@ def main() -> int:
         for name, code, output in pool.map(run, GROUPS):
             failed += code != 0
             print(f"{name}\n{output}", flush=True)
+            if code and os.environ.get("GITHUB_ACTIONS"):  # readable on the run page without opening the log
+                for line in output.splitlines():
+                    if "[PASS]" not in line:
+                        print(f"::error title={name}::{line.strip()}", flush=True)
     print("=== UI: ALL PASSED ===" if not failed else f"=== UI: {failed} GROUP(S) FAILED ===")
     return 1 if failed else 0
 
