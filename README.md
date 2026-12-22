@@ -45,10 +45,12 @@ A fast, **100% offline-first Python desktop Markdown workspace** built by **Morb
 
 ## Download (Ready-to-Run Releases)
 
-Pre-built desktop packages (no Python installation required) are published automatically on the **[GitHub Releases](../../releases)** page whenever a version tag is created:
+Pre-built desktop packages (no Python installation required) are on the **[GitHub Releases](../../releases)** page:
 
 - **Windows:** Download `MorbeusMarkdownWorkspace-windows.zip`, extract it, and run `MorbeusMarkdownWorkspace.exe`.
-- **macOS / Linux:** Download the matching archive from Releases, extract it, and launch `MorbeusMarkdownWorkspace`.
+- **macOS (Apple silicon) / Linux:** Download the matching archive from Releases, extract it, and launch `MorbeusMarkdownWorkspace`.
+
+The builds are not code-signed, so Windows SmartScreen or macOS Gatekeeper may warn you at the first start. Each release includes `SHA256SUMS.txt` to check that your download is intact.
 
 ---
 
@@ -138,7 +140,8 @@ This runs:
 ├── tests/
 │   ├── verify_app.py               # Contrast, offline & core functional test suite
 │   ├── test_core.py                # Service regression tests
-│   └── test_ui.py                  # End-to-end WebEngine tests
+│   ├── test_ui.py                  # End-to-end WebEngine tests
+│   └── smoke_packaged.py           # Starts a packaged build and checks it
 └── .github/workflows/
     ├── ci.yml                      # Automated CI checks on push & pull requests
     └── release.yml                 # Automated Windows/macOS/Linux builds on version tags
