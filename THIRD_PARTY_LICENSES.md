@@ -21,13 +21,16 @@ To guarantee 100% offline operation with zero CDN calls, this repository bundles
 | Library | License | Upstream |
 | :--- | :--- | :--- |
 | **Mermaid** (`mermaid.min.js`) | MIT License | https://github.com/mermaid-js/mermaid |
+| **elkjs** (Eclipse Layout Kernel, included in `mermaid.min.js`) | EPL-2.0 | https://github.com/kieler/elkjs |
 | **KaTeX** (`katex.min.js`, `katex.min.css`, `KaTeX_*.woff2`) | MIT License | https://github.com/KaTeX/KaTeX |
 
 ---
 
-Mermaid 11.17.2: Copyright (c) 2014 - 2022 Knut Sveidqvist. KaTeX 0.16.21: Copyright (c) 2013-2020 Khan Academy and other contributors.
+Mermaid 12.4.1: Copyright (c) 2014 - 2022 Knut Sveidqvist. KaTeX 0.19.1: Copyright (c) 2013-2020 Khan Academy and other contributors.
 
 Full license texts: [licenses/OFL-1.1.txt](licenses/OFL-1.1.txt) (fonts) and [licenses/MIT.txt](licenses/MIT.txt) (Mermaid, KaTeX).
+
+elkjs is distributed under the [Eclipse Public License 2.0](https://www.eclipse.org/legal/epl-2.0/), unmodified, as part of the official Mermaid build. Its source code is available under that license at https://github.com/kieler/elkjs.
 
 ---
 

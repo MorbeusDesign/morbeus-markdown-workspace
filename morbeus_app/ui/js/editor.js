@@ -77,11 +77,17 @@ window.MorbeusEditor = (function () {
   async function renderMermaid(code, theme) {
     const key = `${theme}\n${code}`;
     if (mermaidCache.has(key)) return mermaidCache.get(key);
+    const labels = { minNodeWidth: 0, wrappingWidth: 200 }; // boxes as wide as their text
     window.mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: theme === 'dark' ? 'dark' : 'default',
+      look: 'classic',
+      layout: 'dagre',
+      flowchart: labels,
+      class: labels,
+      state: labels,
       fontFamily: 'Inter, Segoe UI, sans-serif',
     });
     const { svg } = await window.mermaid.render(`mmd-${++mermaidRunId}`, code);
