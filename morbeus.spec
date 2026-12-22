@@ -40,6 +40,14 @@ a = Analysis(
     noarchive=False,
 )
 
+if sys.platform == "darwin":
+    # The PySide6 wheel has a stray "Versions/Resources" folder in QtWebEngineCore.framework. PyInstaller takes it
+    # for the framework version and puts QtWebEngineProcess there, where the app cannot find it.
+    WRONG = "QtWebEngineCore.framework/Versions/Resources/"
+    RIGHT = "QtWebEngineCore.framework/Versions/A/"
+    a.binaries = [(dest.replace(WRONG, RIGHT), src, kind) for dest, src, kind in a.binaries]
+    a.datas = [(dest.replace(WRONG, RIGHT), src, kind) for dest, src, kind in a.datas]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
