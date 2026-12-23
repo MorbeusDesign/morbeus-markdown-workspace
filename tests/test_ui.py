@@ -320,6 +320,11 @@ def sidebar_files(e: Env) -> None:
     e.js("document.getElementById('af-mode').value='trash'")
     e.click("#action-dialog-submit")
     e.check("or be moved to the trash", e.until(rows + "==='a.md'") and trashed == ["b.md"])
+    answer = e.ajs("""const d=document.getElementById('action-dialog');
+        const asked=MorbeusApp.confirm({title:'x',text:'y',okLabel:'z'});
+        d.dispatchEvent(new Event('close')); await new Promise(r=>setTimeout(r,50));
+        document.getElementById('action-dialog-submit').click(); return await asked""")
+    e.check("a late close event of an earlier dialog does not answer the next question", answer == {"v": True})
     e.view("library", "[data-del-doc]")
     e.click("[data-del-doc]")
     e.check("the library asks before deleting", e.until("document.getElementById('action-dialog').open") and trashed == ["b.md"])

@@ -82,7 +82,12 @@
     confirm({ title, text, okLabel }) {
       return new Promise((resolve) => {
         const dlg = document.getElementById('action-dialog');
-        dlg.addEventListener('close', () => setTimeout(() => resolve(false), 0), { once: true });
+        const onClose = () => {
+          if (dlg.open) return; // late event of the dialog shown before this one
+          dlg.removeEventListener('close', onClose);
+          setTimeout(() => resolve(false), 0);
+        };
+        dlg.addEventListener('close', onClose);
         this.openFormModal({ title, subtitle: text, iconHtml: Icons.callout(), submitLabel: okLabel, onSubmit: () => resolve(true) });
       });
     },
