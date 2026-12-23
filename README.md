@@ -14,6 +14,14 @@ A fast, **100% offline-first Python desktop Markdown workspace** built by **Morb
 
 ---
 
+## Screenshots
+
+<img src="docs/images/screenshot-editor.webp" alt="Split view in the light theme: Markdown source on the left, live preview with a Mermaid diagram, a formula and a table on the right">
+
+<img src="docs/images/screenshot-todo.webp" alt="To-do lists in the dark theme: a list with progress bar, priorities and completed tasks">
+
+---
+
 ## Key Features
 
 - **100% Offline & Zero Telemetry:** All fonts, icons, parsers, KaTeX math, Mermaid diagrams, and syntax highlighters are bundled locally. `OfflineRequestInterceptor` blocks every outbound HTTP/HTTPS and network-share request at runtime, for the preview and the PDF renderer alike (external links open in your system browser only on explicit click).
