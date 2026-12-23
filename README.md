@@ -48,7 +48,8 @@ A fast, **100% offline-first Python desktop Markdown workspace** built by **Morb
 Pre-built desktop packages (no Python installation required) are on the **[GitHub Releases](../../releases)** page:
 
 - **Windows:** Download `MorbeusMarkdownWorkspace-windows.zip`, extract it, and run `MorbeusMarkdownWorkspace.exe`.
-- **macOS (Apple silicon) / Linux:** Download the matching archive from Releases, extract it, and launch `MorbeusMarkdownWorkspace`.
+- **macOS (Intel):** Download `MorbeusMarkdownWorkspace-macos-intel.zip`, extract it, and launch `MorbeusMarkdownWorkspace`. A native Apple silicon package is planned for a later release. Until then, the Intel package may run on Apple silicon through Rosetta 2, but this is not tested; you can also [run from source](#run-from-source).
+- **Linux:** Download `MorbeusMarkdownWorkspace-linux.tar.gz`, extract it, and launch `MorbeusMarkdownWorkspace`.
 
 The builds are not code-signed, so Windows SmartScreen or macOS Gatekeeper may warn you at the first start. Each release includes `SHA256SUMS.txt` to check that your download is intact.
 

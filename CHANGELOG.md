@@ -11,4 +11,6 @@ First public release.
 - **Export:** PDF, standalone HTML, HTML fragment and Markdown; TXT to Markdown converter.
 - **Interface:** English, German and Italian, light and dark themes.
 
+Packages: Windows, Linux and macOS (Intel). A native Apple silicon package is planned for a later release; the Intel package may run there through Rosetta 2, but this is not tested.
+
 The builds are not code-signed: Windows SmartScreen or macOS Gatekeeper may warn you at the first start.
